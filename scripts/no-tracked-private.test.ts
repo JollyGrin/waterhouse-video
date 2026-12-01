@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { fileProblems } from "./recipe/recipe";
 
 // The repo is public. sesh-batch manifests hold Dropbox share links (anyone with
 // a link can download the recording), and its status files, review lists,
@@ -15,13 +16,11 @@ const PRIVATE = [
   /\.srt$/i,
   /\.part$/i,
   /\.work\//i,
-  /(^|\/)job\.json$/i, // a share bundle's manifest (#60)
-  /\.shared-input\.json$/i,
+  /(^|\/)sessions\/[^/]+\/private\//i, // an interview's private part: transcript, Dropbox link (#64)
+  // left over from the removed Dropbox share bundles (#60, #62)
+  /(^|\/)job\.json$/i,
   /(^|\/)share\.local\.json$/i,
-  /(^|\/)rebuild\//i, // a share bundle's rebuilt cut and renders
-  /(^|\/)media\/(inserts|intro|public)\//i, // a share bundle's copied clips, intro, private media
-  /\.share\//i, // an episode's local share bundle (#62)
-  /\.sharing-[^/]*\//i,
+  /\.share\//i,
 ];
 
 // A real share link: a new-style link with rlkey= and its long random key, an
@@ -55,16 +54,15 @@ describe("no private batch material in git", () => {
         "oscar.edited.srt",
         "oscar.part",
         "longform/oscar.work/transcript.json",
+        "sessions/2026-11-24-guest/private/transcript.json",
+        "sessions/2026-11-24-guest/private/private.json",
         "shares/guest-best-30/job.json",
-        "rebuild/oscar.shared-input.json",
         "share.local.json",
-        "shares/guest-best-30/rebuild/guest.clean.mp4",
-        "shares/guest-best-30/media/inserts/1-broll.mp4",
         "sesh-out/guest.share/reels/guest-best-30.reel.json",
-        "sesh-out/guest.share.sharing-123/README.txt",
         "package.json",
-        "scripts/share/auto.ts",
-        "scripts/share/job.ts",
+        "sessions/2026-11-24-guest/edit.json",
+        "sessions/2026-11-24-guest/suggestions/20261202-denzo-1.json",
+        "scripts/recipe/recipe.ts",
         "longform/src/sesh_edit/batch.py",
         "longform/tests/test_batch.py",
         "src/ident/ids.ts",
@@ -78,13 +76,11 @@ describe("no private batch material in git", () => {
       "oscar.edited.srt",
       "oscar.part",
       "longform/oscar.work/transcript.json",
+      "sessions/2026-11-24-guest/private/transcript.json",
+      "sessions/2026-11-24-guest/private/private.json",
       "shares/guest-best-30/job.json",
-      "rebuild/oscar.shared-input.json",
       "share.local.json",
-      "shares/guest-best-30/rebuild/guest.clean.mp4",
-      "shares/guest-best-30/media/inserts/1-broll.mp4",
       "sesh-out/guest.share/reels/guest-best-30.reel.json",
-      "sesh-out/guest.share.sharing-123/README.txt",
     ]);
   });
 
@@ -129,5 +125,24 @@ describe("no real reel definitions in git", () => {
     if (ls.status !== 0) return;
     // If this fails: `git rm --cached <file>` and keep it next to the episode (sesh-out/reel/).
     expect(ls.stdout.split("\0").filter((f) => f && !TRACKED_REELS.has(f))).toEqual([]);
+  });
+});
+
+// An interview's recipe is committed (#64), so the repo is public about it: only numbers,
+// settings and file names, plus the team's suggestions in their own words. No transcript,
+// no quote from the interview, no Dropbox link, no path on someone's computer
+// (scripts/recipe/recipe.ts fileProblems; `bun run recipe check` runs the same, and with the
+// interview's transcript on that computer also catches five words in a row quoted from it).
+describe("interview recipes in git hold nothing private", () => {
+  it("every tracked file under sessions/ is a recipe file with nothing private in it", () => {
+    const ls = git(["ls-files", "-z", "--full-name", "--", ":/sessions"]);
+    if (ls.status !== 0) return;
+    const problems: string[] = [];
+    for (const f of ls.stdout.split("\0").filter(Boolean)) {
+      const show = git(["show", `:${f}`]);
+      problems.push(...fileProblems(f, show.stdout));
+    }
+    // If this fails: fix the file, or move what's private into sessions/<id>/private/ (gitignored).
+    expect(problems).toEqual([]);
   });
 });

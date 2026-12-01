@@ -21,7 +21,7 @@ export type PrivateMedia = {
   why: string;
   /** Where it comes from: the command that makes it, or who has it. */
   from: string;
-  /** The render writes it itself (a reel's cut), so a share (#60) doesn't carry it. */
+  /** The render writes it itself (a reel's cut): nothing to fetch. */
   generated?: boolean;
 };
 

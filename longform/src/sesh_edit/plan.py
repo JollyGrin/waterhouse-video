@@ -57,6 +57,15 @@ def _rms_ms(audio16k: np.ndarray) -> np.ndarray:
     return np.sqrt((sq[idx + win] - sq[idx]) / win)
 
 
+def caption_words(words_v: list[dict], take_start_v: float, fillers: list[str]) -> list[dict]:
+    """The words the captions show: every non-filler word from the take start on, with its
+    (video-time) span. build_plan uses it, and so does a recipe rebuilt from the raw (recipe.py),
+    so both give the same captions from the same transcript."""
+    fset = set(fillers)
+    return [{"word": w["word"], "start": round(w["start"], 3), "end": round(w["end"], 3)}
+            for w in words_v if w["start"] >= take_start_v - 0.05 and not is_filler(w["word"], fset)]
+
+
 def build_plan(words_v: list[dict], take_start_v: float, duration: float, silences_v: list[tuple[float, float]],
                audio16k_v: np.ndarray, p: Params) -> dict:
     """words_v / silences_v / audio16k_v are already in VIDEO time (A/V offset applied)."""
@@ -204,8 +213,7 @@ def build_plan(words_v: list[dict], take_start_v: float, duration: float, silenc
     for c in merged:
         c["start"], c["end"] = round(c["start"], 4), round(c["end"], 4)
 
-    # caption words: kept words with their (video-time) spans
-    cap_words = [{"word": w["word"], "start": round(w["start"], 3), "end": round(w["end"], 3)} for w in kept]
+    cap_words = caption_words(words_v, take_start_v, p.fillers)
     flagged = [dict(f, start=round(f["start"], 3), end=round(f["end"], 3)) for f in suspects]
     return {"take_start_v": take_start_v, "flagged_fillers": flagged, "cuts": merged, "keep_segments": keeps, "caption_words": cap_words, "skipped_gaps": skipped_gaps}
 

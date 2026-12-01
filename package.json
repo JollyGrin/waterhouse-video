@@ -52,9 +52,7 @@
     "reel": "bun scripts/reel/make-reel.ts",
     "promo": "bun scripts/fort-riddim/promo.ts",
     "showcase": "bun scripts/fort-riddim/showcase.ts",
-    "share": "bun scripts/share/share.ts",
-    "preflight": "bun scripts/share/preflight.ts",
-    "rerender": "bun scripts/share/rerender.ts"
+    "recipe": "bun scripts/recipe/cli.ts"
   },
   "sideEffects": [
     "*.css"
