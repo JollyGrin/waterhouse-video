@@ -254,8 +254,10 @@ the <guest> interview"*:
    <id>`: every suggestion from every branch and pull request, open ones
    numbered. Relay them in plain words.
 2. He says which to take (*"yes to 1 and 3, not 2: keep the ending"*):
-   `bun run recipe accept <id> <suggestion>...` and `bun run recipe
-   reject <id> <suggestion> --why "<his reason>"`. If one can't be
+   `bun run recipe accept <id> <suggestion>...` (`--recording <his raw>`
+   if it isn't found: a cut a teammate made without the raw gets its
+   edges moved into pauses here) and `bun run recipe reject <id>
+   <suggestion> --why "<his reason>"`. If one can't be
    applied any more (the bit was cut already, someone else changed that
    clip), it says so and changes nothing: tell him.
 3. `bun run recipe render <id>` (his copy of the raw: `--recording` if it

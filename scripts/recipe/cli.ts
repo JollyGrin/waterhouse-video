@@ -19,7 +19,7 @@
  *       --fix <wrong>=<right> [--at <edit time>]
  *       --note "<what, in plain words>"
  *   suggestions <id> [--no-fetch]         every suggestion, from every branch: open, accepted, rejected
- *   accept <id> <suggestion>... [--no-fetch]
+ *   accept <id> <suggestion>... [--recording <raw>] [--no-fetch]
  *   reject <id> <suggestion>... [--why "<reason>"] [--no-fetch]
  *   render <id> [--recording <raw>] [--only edit|<reel>,...] [--with <suggestion>,...] [--exact] [--cut-only]
  *   check [<id>...]                       is everything in sessions/ fine to be public
@@ -204,10 +204,10 @@ async function main() {
 
     case "accept":
     case "reject": {
-      need(pos, 2, `${cmd} <id> <suggestion>...${cmd === "reject" ? ' [--why "<reason>"]' : ""}`);
-      known(cmd === "reject" ? ["why", "by"] : ["by"]);
+      need(pos, 2, `${cmd} <id> <suggestion>...${cmd === "reject" ? ' [--why "<reason>"]' : " [--recording <raw>]"}`);
+      known(cmd === "reject" ? ["why", "by"] : ["by", "recording"]);
       const before = readSession(pos[0]);
-      const lines = decide(pos[0], pos.slice(1), cmd === "accept" ? "accepted" : "rejected", { why: opt.why, by: opt.by, fetch });
+      const lines = decide(pos[0], pos.slice(1), cmd === "accept" ? "accepted" : "rejected", { why: opt.why, by: opt.by, fetch, recording: opt.recording });
       for (const l of lines) console.log(l);
       if (cmd === "accept") console.log(`Recipe: ${effect(before, readSession(pos[0]))}.`);
       return;

@@ -260,14 +260,19 @@ export function decide(
   id: string,
   ids: string[],
   status: "accepted" | "rejected",
-  opts: { by?: string; why?: string; root?: string; fetch?: boolean } = {},
+  opts: { by?: string; why?: string; root?: string; fetch?: boolean; recording?: string } = {},
 ): string[] {
   const root = opts.root ?? ROOT;
   const { found } = gather(id, { root, fetch: opts.fetch });
   const byId = new Map(found.map((f) => [f.sug.id, f]));
   const reviewed = readReviewed(id, root);
   let s = readSession(id, root);
-  const words = localWords(id, root);
+  // a change worked out without the words gets its edges moved into pauses here: build them if the raw is here
+  const unsnapped = status === "accepted" && ids.some((sid) => {
+    const c = byId.get(sid)?.sug.change;
+    return !!c && "snapped" in c && !c.snapped;
+  });
+  const words = unsnapped ? wordsFor(s, { recording: opts.recording, root }) : localWords(id, root);
   const out: string[] = [];
   for (const sid of ids) {
     const f = byId.get(sid);
