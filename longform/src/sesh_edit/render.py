@@ -6,7 +6,8 @@ longer fades on clips), mixed to a centred track and loudness-normalised. Video 
 picked per output frame from the right source, captions are burned in, and everything is
 encoded once (h264 + aac). The same pass can also write a clean copy (no captions, blank
 title cards) for upscaling; sesh-overlay then draws the text at the upscaled resolution.
-The captioned output also gets the channel ident in front (see intro.py); the clean copy never does."""
+The captioned output also gets the channel ident in front (see intro.py) and, if planned, the
+"coming up" cold open in front of that (see coldopen.py); the clean copy never gets either."""
 from __future__ import annotations
 
 import subprocess
@@ -296,11 +297,46 @@ def render(src: str, info: dict, decisions: dict, out_mp4: Path, out_srt: Path, 
         else:
             log(f"    intro {intro['file']}: interview from {intro_info['offset_s']:.3f}s (frame {off}); no intro audio")
 
+    # ---- cold open (#66): highlights from the clean cut in front of the intro, edited output only
+    teaser, co_info, n_co = None, None, 0
+    co = decisions.get("cold_open")
+    if co:
+        from . import coldopen
+
+        def excerpt(f0: int, n: int, path: Path) -> None:
+            a0 = int(round(f0 / fps * sr))
+            seg, _ = sf.read(str(cut_wav), start=a0, stop=a0 + int(round(n / fps * sr)), dtype="float32", always_2d=True)
+            wav = path.with_suffix(".wav")
+            sf.write(str(wav), seg, sr, subtype="FLOAT")
+            p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                                  "-r", f"{fps}", "-i", "-", "-i", str(wav), "-map", "0:v", "-map", "1:a",
+                                  *coldopen.LOSSLESS, str(path)], stdin=subprocess.PIPE)
+            fs = FrameSource(src, W, H, fps, conform=False)
+            try:
+                for m in range(f0, f0 + n):  # the clean cut's frame m, picked as in the main loop below
+                    t = (m + 0.5) / fps
+                    k = tm.item_at(t)
+                    p.stdin.write(fs.get(max(0, int(round((tm.items[k]["start"] + t - tm.cum[k]) * fps - 0.5)))).tobytes())
+            finally:
+                fs.close()
+                p.stdin.close()
+                p.wait()
+            if p.returncode != 0:
+                raise RuntimeError("cold open: writing a highlight excerpt failed")
+
+        body_audio, _ = sf.read(str(edit_wav), dtype="float32", always_2d=True)
+        teaser, co_audio, co_info = coldopen.render_teaser(co, excerpt, W, H, fps, sr, body_audio.shape[1], intro, work, log)
+        n_co = co_info["frames"]
+        edit_wav = work / "audio_coldopen.wav"
+        sf.write(str(edit_wav), np.concatenate([co_audio, body_audio]), sr, subtype="FLOAT")
+        del body_audio, co_audio
+
     # ---- captions
     lines, rend = caption_lines(decisions["caption_words"], tm, W, H, st)
     if intro:
         lines = intro_mod.hold_captions(lines, intro, fps)
-    write_srt(intro_mod.shift_lines(lines, off / fps) if off else lines, out_srt)
+    shift_f = off + n_co  # body frame 0 is output frame shift_f of the edited output
+    write_srt(intro_mod.shift_lines(lines, shift_f / fps) if shift_f else lines, out_srt)
 
     # ---- video
     n_out = int(round(n_samples / sr * fps))
@@ -311,6 +347,9 @@ def render(src: str, info: dict, decisions: dict, out_mp4: Path, out_srt: Path, 
     comp = Compositor(tm, lines, rend, W, H, fps)
     ident = intro_mod.IntroFrames(intro, W, H, fps) if intro else None
     try:
+        if teaser:
+            for f in teaser:
+                encs[0][0].stdin.write(f.tobytes())
         if ident:  # ident alone until the interview starts underneath it
             black = np.zeros((H, W, 3), np.uint8)
             for _ in range(off):
@@ -345,6 +384,7 @@ def render(src: str, info: dict, decisions: dict, out_mp4: Path, out_srt: Path, 
             ident.close()
     if any(enc.returncode != 0 for enc, _ in encs):
         raise RuntimeError("ffmpeg encode failed")
-    return {"output_duration_s": round(n_samples / sr + off / fps, 3), "caption_lines": len(lines),
-            "frames": n_out + off, "clean_frames": n_out, "audio_mix": mix_info, "loudness": ln_info, "intro": intro_info,
+    return {"output_duration_s": round(n_samples / sr + (off + n_co) / fps, 3), "caption_lines": len(lines),
+            "frames": n_out + off + n_co, "clean_frames": n_out, "audio_mix": mix_info, "loudness": ln_info,
+            "intro": intro_info, **({"cold_open": co_info} if co_info else {}),
             "inserts": [{k_: v for k_, v in it.items() if k_ != "dur"} for it in tm.items if it["kind"] != "main"]}

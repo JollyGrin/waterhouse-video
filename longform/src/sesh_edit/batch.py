@@ -16,6 +16,8 @@ The manifest (JSON; never commit it, it holds share links):
 
 Optional top-level keys: "in_dir", "out_dir" (default: ~/Videos/sesh-in + sesh-out on Windows,
 ~/Movies/waterhouse/in + out elsewhere). Optional job keys: "args" (extra sesh-edit flags),
+"highlights" (the "coming up" cold open: [{"range": "12:04.2-12:12.6", "topic": "...", "chapter": "11:30"}],
+at most 2, input times; becomes --highlight/--highlight-chapter),
 "approved" (true = render without a review stop), "upscale" (true/"x4plus"/"lanczos"),
 "sample_start" (seconds or "mm:ss" into the clean cut, default 25% in), "sample_duration".
 A full upscale only ever starts after `--approve-upscale`, once its sample exists.
@@ -57,7 +59,8 @@ STATES = ("queued", "downloading", "planning", "awaiting-review", "rendering", "
           "upscale-sample", "awaiting-upscale-approval", "upscaling", "done", "failed")
 NAME_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 VIDEO_EXTS = (".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts")
-JOB_KEYS = {"name", "url", "args", "approved", "upscale", "sample_start", "sample_duration"}
+JOB_KEYS = {"name", "url", "args", "approved", "upscale", "sample_start", "sample_duration", "highlights"}
+RANGE_RX = re.compile(r"^\d+(\.\d+)?(:\d{1,2}(\.\d+)?){0,2}-\d+(\.\d+)?(:\d{1,2}(\.\d+)?){0,2}$")
 # flags that would break the batch's own bookkeeping
 FORBIDDEN_ARGS = {"-o", "--output", "--review", "--from-decisions", "--work-dir"}
 
@@ -117,6 +120,7 @@ def load_manifest(path: Path) -> dict:
         bad = [a for a in args if a.split("=", 1)[0] in FORBIDDEN_ARGS]
         if bad:
             raise ValueError(f"{where}: {bad[0]} is set by sesh-batch itself; leave it out of args")
+        args += highlight_args(j.get("highlights"), where)
         up = j.get("upscale", False)
         if up is True:
             up = "x4plus"
@@ -134,6 +138,31 @@ def load_manifest(path: Path) -> dict:
             "name": name, "url": url.strip(), "args": args, "approved": bool(j.get("approved", False)),
             "upscale": up or None, "sample_start": start, "sample_duration": dur,
         })
+    return out
+
+
+def highlight_args(hs, where: str) -> list[str]:
+    """"highlights": [{"range": "12:04.2-12:12.6", "topic": "...", "chapter": "11:30"}] -> sesh-edit's
+    --highlight / --highlight-chapter flags (the cold open, README "Cold open")."""
+    if hs is None:
+        return []
+    if not isinstance(hs, list) or len(hs) > 2:
+        raise ValueError(f'{where}: "highlights" must be a list of at most 2, e.g. '
+                         '[{"range": "12:04.2-12:12.6", "topic": "First studio"}]')
+    out = []
+    for k, h in enumerate(hs, 1):
+        if not isinstance(h, dict) or set(h) - {"range", "topic", "chapter"}:
+            raise ValueError(f'{where}: highlight {k} must be an object with "range", "topic" and optionally "chapter"')
+        rng, topic = h.get("range"), h.get("topic")
+        if not isinstance(rng, str) or not RANGE_RX.match(rng.strip()):
+            raise ValueError(f'{where}: highlight {k} "range" must be input time like "12:04.2-12:12.6", got {rng!r}')
+        if not isinstance(topic, str) or not topic.strip():
+            raise ValueError(f'{where}: highlight {k} needs a "topic"')
+        out += ["--highlight", rng.strip(), topic.strip()]
+        if h.get("chapter") is not None:
+            if parse_seconds(h["chapter"]) is None:
+                raise ValueError(f'{where}: highlight {k} "chapter" must be seconds or "mm:ss", got {h["chapter"]!r}')
+            out += ["--highlight-chapter", str(h["chapter"])]
     return out
 
 

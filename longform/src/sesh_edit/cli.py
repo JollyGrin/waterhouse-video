@@ -266,6 +266,43 @@ def step_avsync(work: Path, src: str, info: dict, audio16k: np.ndarray, words: l
     return res
 
 
+# ------------------------------------------------------------------ cold open flags
+
+class _HighlightAction(argparse.Action):
+    """--highlight START-END TOPIC (repeatable) -> [{"start", "end", "topic"}]."""
+
+    def __call__(self, parser, ns, values, option_string=None):
+        rng, topic = values
+        try:
+            a, b = parse_range(rng)
+        except ValueError:
+            parser.error(f"--highlight: {rng!r} isn't a range like 12:04.2-12:12.6")
+        hs = list(getattr(ns, self.dest) or [])
+        hs.append({"start": a, "end": b, "topic": topic})
+        setattr(ns, self.dest, hs)
+
+
+class _ChapterAction(argparse.Action):
+    """--highlight-chapter START: the chapter start of the topic of the --highlight just before it."""
+
+    def __call__(self, parser, ns, values, option_string=None):
+        hs = getattr(ns, "highlight", None) or []
+        if not hs:
+            parser.error("--highlight-chapter goes after the --highlight it belongs to")
+        if "chapter" in hs[-1]:
+            parser.error("one --highlight-chapter per --highlight")
+        try:
+            hs[-1]["chapter"] = parse_t(values)
+        except ValueError:
+            parser.error(f"--highlight-chapter: {values!r} isn't a time like 11:30")
+
+
+def plan_cold_open(decisions: dict, highlights: list[dict], fps: float) -> None:
+    from . import coldopen
+
+    decisions["cold_open"] = coldopen.plan(decisions, highlights, fps)
+
+
 # ------------------------------------------------------------------ main
 
 def main(argv=None) -> int:
@@ -305,6 +342,12 @@ def main(argv=None) -> int:
     ap.add_argument("--no-intro", action="store_true", help="don't prepend the channel ident to <name>.edited.mp4")
     ap.add_argument("--intro", metavar="FILE",
                     help="ident to prepend instead of the bundled Fuse (video with alpha; see README 'Intro')")
+    ap.add_argument("--highlight", nargs=2, action=_HighlightAction, default=[], metavar=("START-END", "TOPIC"),
+                    help="'coming up' cold open: play input range START-END with TOPIC before the intro "
+                         "(repeatable, at most 2; see README 'Cold open')")
+    ap.add_argument("--highlight-chapter", action=_ChapterAction, metavar="START",
+                    help="input time where the previous --highlight's topic starts, for the chapter time on its "
+                         "tag (default: the highlight's own start)")
     ap.add_argument("--no-loudnorm", action="store_true", help="skip loudness normalisation")
     ap.add_argument("--lufs", type=float, default=-14.0, help="loudness target (default -14 LUFS, true peak -1 dBTP)")
     args = ap.parse_args(argv)
@@ -467,6 +510,8 @@ def main(argv=None) -> int:
                       "loudnorm": None if args.no_loudnorm else {"i": args.lufs, "tp": -1.0}},
             "caption_words": plan["caption_words"],
         }
+        if args.highlight:  # no key at all without highlights: the plan stays exactly as before
+            plan_cold_open(decisions, args.highlight, info["fps"])
         out_dec.write_text(json.dumps(decisions, indent=1))
         log(f"6/7 plan written: {out_dec}")
     else:
@@ -474,6 +519,8 @@ def main(argv=None) -> int:
         log(f"loaded decisions from {args.from_decisions}")
         # recorded intro wins unless overridden; decisions from before the intro existed get the default
         decisions["intro"] = intro_spec(lambda: decisions["intro"] if "intro" in decisions else intro_mod.make_spec())
+        if args.highlight:  # a new cold open on an existing plan; without --highlight the recorded one is kept
+            plan_cold_open(decisions, args.highlight, decisions["input_info"]["fps"])
 
     s = decisions["stats"]
     print("\n=== PLAN ===")
@@ -487,6 +534,12 @@ def main(argv=None) -> int:
     it = decisions["intro"]
     print(f"intro: {it['file']} ({it['dur_s']:.2f}s), interview starts under it at {it['open_s']:.3f}s (edited outputs only)"
           if it else "intro: none")
+    co = decisions.get("cold_open")
+    if co:
+        from . import coldopen
+        print(f"cold open: {co['dur_s']:.2f}s, {len(co['highlights'])} highlight(s) before the intro (edited outputs only)")
+        for ln in coldopen.summary(co, it, co["fps"]):
+            print(ln if ln.startswith("  ") else f"  {ln}")
     print("review list (NOT cut):")
     for r in decisions["review"]:
         print(f"  {fmt_t(r.get('start_s', 0))}-{fmt_t(r.get('end_s', 0))} [{r.get('kind')}] {r.get('note')}")
@@ -501,7 +554,7 @@ def main(argv=None) -> int:
     st = Style(**decisions.get("style", asdict(st)))
     res = render(src, info, decisions, out_mp4, out_srt, work, st, fade_ms=decisions["params"]["fade_ms"],
                  log=lambda m: log(m), out_clean=out_clean)
-    decisions["render"] = {k: v for k, v in res.items() if k in ("audio_mix", "loudness", "inserts", "intro")}
+    decisions["render"] = {k: v for k, v in res.items() if k in ("audio_mix", "loudness", "inserts", "intro", "cold_open")}
     # which code and which intro made this edit, so the interview's recipe (#64) can pin them
     from .provenance import render_stamp
     decisions["render"].update(render_stamp(intro_mod.resolve(decisions["intro"]["file"]) if decisions.get("intro") else None))
@@ -509,6 +562,11 @@ def main(argv=None) -> int:
     log(f"done: {out_mp4} ({fmt_t(res['output_duration_s'])}), {out_srt}, {res['caption_lines']} caption lines")
     if out_clean:
         log(f"clean cut (no captions, for sesh-upscale + sesh-overlay): {out_clean}")
+    if decisions.get("cold_open"):
+        from . import coldopen
+        co = decisions["cold_open"]
+        log(f"cold open: {co['frames'] / co['fps']:.2f}s ({len(co['highlights'])} highlight(s)) in front of the edit")
+        log(coldopen.chapter_note(co, decisions.get("intro"), co["fps"]))
     log(f"total runtime {time.time() - T_START:.0f}s")
     return 0
 
