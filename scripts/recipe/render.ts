@@ -101,6 +101,11 @@ export function buildDecisions(s: Session, raw: string | null, root = ROOT, word
     if (p) local.intro.path = resolve(p);
     else if (!wordsOnly) throw new Error(`the edit uses a custom intro, ${local.intro.file}, which isn't on this computer: put it next to the raw recording`);
   }
+  // the cold open's private parts (a topic naming the guest, captions corrected by hand) from this computer
+  for (const [k, m] of Object.entries(priv.cold_open ?? {})) {
+    const h = local.cold_open?.highlights?.[Number(k) - 1];
+    if (h) Object.assign(h, m);
+  }
   const recipeFile = join(out, `${s.id}.recipe.json`);
   writeFileSync(recipeFile, JSON.stringify(local, null, 1));
   const infoFile = join(out, `${s.id}.recording.json`);

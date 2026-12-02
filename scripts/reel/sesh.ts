@@ -24,6 +24,8 @@ export type SeshDecisions = {
   caption_words: SeshWord[];
   intro?: { open_s: number } | null;
   render?: { intro?: { offset_frames?: number; offset_s?: number } | null } | null;
+  /** The "coming up" cold open (#66), played before the intro. */
+  cold_open?: { frames: number; fps: number } | null;
 };
 
 type Item = { kind: string; start: number; end: number; dur: number };
@@ -117,14 +119,16 @@ export function seshCaptionWords(dec: Pick<SeshDecisions, "keep_segments" | "ins
  * else from the intro spec. `intro: null` means it was edited with --no-intro (0).
  * Decisions from before the intro existed have no `intro` at all, and sesh-edit and
  * sesh-overlay give those the default Fuse-Drums intro, so that is assumed here too.
+ * A cold open (#66) plays before the intro, so its length is added.
  */
 export const DEFAULT_INTRO_OPEN_S = 118 / 30;
-export function introOffsetS(dec: Pick<SeshDecisions, "intro" | "render" | "input_info">): number {
+export function introOffsetS(dec: Pick<SeshDecisions, "intro" | "render" | "input_info" | "cold_open">): number {
+  const co = dec.cold_open ? dec.cold_open.frames / dec.cold_open.fps : 0;
   const r = dec.render?.intro;
-  if (r?.offset_s !== undefined) return r.offset_s;
-  if (dec.intro === null) return 0;
+  if (r?.offset_s !== undefined) return r.offset_s + co;
+  if (dec.intro === null) return co;
   const open = dec.intro?.open_s ?? DEFAULT_INTRO_OPEN_S;
-  return Math.round(open * dec.input_info.fps) / dec.input_info.fps;
+  return Math.round(open * dec.input_info.fps) / dec.input_info.fps + co;
 }
 
 const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");

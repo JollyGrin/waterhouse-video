@@ -113,7 +113,7 @@ export type SuggestInput = {
 function editRangeToRaw(s: Session, range: [number, number], words: RawWord[] | null): { raw: [number, number][]; snapped: boolean } {
   const tm = timeline(s.edit);
   const [a, b] = range.map((t) => editToClean(s.edit, t));
-  if (a < 0) throw new Error(`${clock(range[0])} is still the intro (the interview starts at ${clock(s.edit.edit_offset_s)} of the edit)`);
+  if (a < 0) throw new Error(`${clock(range[0])} is still the intro or cold open (the interview starts at ${clock(s.edit.edit_offset_s)} of the edit)`);
   if (b > tm.total + 0.05) throw new Error(`the edit is only ${clock(cleanToEdit(s.edit, tm.total))} long`);
   const { raw, inserts } = cleanRangeToRaw(tm, a, Math.min(b, tm.total));
   if (!raw.length) throw new Error(`${clock(range[0])}–${clock(range[1])} of the edit is ${inserts ? "an inserted clip or title card" : "nothing"}: nothing of the interview to change`);
@@ -128,7 +128,7 @@ function editRangeToRaw(s: Session, range: [number, number], words: RawWord[] | 
 function cutRaw(s: Session, range: [number, number], words: RawWord[] | null): { raw: [number, number][]; snapped: boolean } {
   const tm = timeline(s.edit);
   const [a, b] = range.map((t) => editToClean(s.edit, t));
-  if (a < 0) throw new Error(`${clock(range[0])} is still the intro (the interview starts at ${clock(s.edit.edit_offset_s)} of the edit)`);
+  if (a < 0) throw new Error(`${clock(range[0])} is still the intro or cold open (the interview starts at ${clock(s.edit.edit_offset_s)} of the edit)`);
   const { raw } = cleanRangeToRaw(tm, a, Math.min(b, tm.total));
   if (!raw.length) throw new Error(`${clock(range[0])}–${clock(range[1])} of the edit has nothing of the interview to cut`);
   if (!words) return { raw, snapped: false };

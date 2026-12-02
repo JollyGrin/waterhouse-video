@@ -21,7 +21,14 @@ Times (also in the recipe's `_times`):
   raw   = seconds into the raw recording's picture (what keep_raw and every *_raw use);
   audio = seconds into the raw recording's sound = raw + av_offset_s (the transcript's time);
   clean = seconds into the clean cut: keep_raw played in list order, inserts between;
-  edit  = seconds into the finished edit = clean + edit_offset_s (the intro runs alone first).
+  edit  = seconds into the finished edit = clean + edit_offset_s (the cold open, if any, and the
+          intro run first).
+
+The "coming up" cold open (#66) is kept as its highlights in raw time with their topics, the
+chapter points given by hand, and the censored form of the words it bleeps (to notice a
+transcript that bleeps differently). Its captions come from the transcript like the edit's;
+caption text someone corrected by hand is kept too (scripts/recipe/write.ts moves it to the
+private folder when it would quote the interview).
 """
 from __future__ import annotations
 
@@ -38,7 +45,7 @@ FORMAT = 1
 TIMES = ("raw = seconds into the raw recording's picture (keep_raw, every *_raw); "
          "audio = raw + av_offset_s (the transcript's time); "
          "clean = seconds into the clean cut: keep_raw in list order with the inserts between; "
-         "edit = clean + edit_offset_s (the finished edit, intro first)")
+         "edit = clean + edit_offset_s (the finished edit: cold open, if any, and intro first)")
 ABOUT = ("The edit of one Waterhouse Sessions interview, without its words (the repo is public). "
          "Rendered with: bun run recipe render <id>. Change it through suggestions, never by hand.")
 
@@ -50,15 +57,70 @@ def transcript_digest(words: list[dict]) -> str:
 
 
 def edit_offset_s(dec: dict) -> float:
-    """edit time - clean time: how long the intro runs alone (scripts/reel/sesh.ts introOffsetS)."""
+    """edit time - clean time: the cold open (if any) plus how long the intro runs alone
+    (scripts/reel/sesh.ts introOffsetS)."""
+    co = dec.get("cold_open")
+    co_s = co["frames"] / co["fps"] if co else 0.0
     r = (dec.get("render") or {}).get("intro") or {}
     if r.get("offset_s") is not None:
-        return float(r["offset_s"])
+        return float(r["offset_s"]) + co_s
     if "intro" in dec and dec["intro"] is None:
-        return 0.0
+        return co_s
     fps = dec["input_info"]["fps"]
     open_s = (dec.get("intro") or {}).get("open_s", 118 / 30)
-    return round(open_s * fps) / fps
+    return round(open_s * fps) / fps + co_s
+
+
+def cold_open_to_recipe(dec: dict) -> dict | None:
+    """The decisions' cold open in raw time, without its words: phrases only where they were
+    edited by hand (they differ from what the transcript gives)."""
+    co = dec.get("cold_open")
+    if not co:
+        return None
+    from . import coldopen
+
+    off = float(dec["av_offset"]["applied_s"])
+    asked = [{"start": h["input_start_s"], "end": h["input_end_s"], "topic": h["topic"],
+              **({"chapter": h["chapter_input_s"]} if h["chapter_input_s"] != h["input_start_s"] else {})}
+             for h in co["highlights"]]
+    fresh = coldopen.plan(dec, asked, co["fps"])["highlights"]
+    out = []
+    for h, a, f in zip(co["highlights"], asked, fresh):
+        e = {"raw": [round(a["start"] - off, 3), round(a["end"] - off, 3)], "topic": h["topic"]}
+        if "chapter" in a:
+            e["chapter_raw"] = round(a["chapter"] - off, 3)
+        e["bleeps"] = bleeped(h)
+        if h["phrases"] != f["phrases"]:
+            e["phrases"] = h["phrases"]
+        out.append(e)
+    return {"highlights": out}
+
+
+def bleeped(h: dict) -> list[str]:
+    """The censored words a highlight bleeps, from its captions (f***ing, ...)."""
+    return [w for p in h["phrases"] for w in p["text"].split() if "*" in w]
+
+
+def cold_open_from_recipe(dec: dict, rco: dict, fps: float) -> list[str]:
+    """Plans the recipe's cold open onto rebuilt decisions (in place). Returns notes."""
+    from . import coldopen
+
+    off = float(dec["av_offset"]["applied_s"])
+    hs = rco["highlights"]
+    if any("topic" not in h for h in hs):
+        raise SystemExit("the cold open's topic is kept private for this interview and isn't on this computer")
+    asked = [{"start": h["raw"][0] + off, "end": h["raw"][1] + off, "topic": h["topic"],
+              **({"chapter": h["chapter_raw"] + off} if h.get("chapter_raw") is not None else {})} for h in hs]
+    co = coldopen.plan(dec, asked, fps)
+    notes = []
+    for k, (h, p) in enumerate(zip(hs, co["highlights"]), 1):
+        if h.get("phrases"):
+            p["phrases"] = h["phrases"]
+        if h.get("bleeps") is not None and bleeped(p) != h["bleeps"] and not h.get("phrases"):
+            notes.append(f"cold open highlight {k}: this transcript bleeps {bleeped(p) or 'nothing'}, the recipe "
+                         f"{h['bleeps'] or 'nothing'} (another computer transcribed it): check it before publishing")
+    dec["cold_open"] = co
+    return notes
 
 
 _EDGE = re.compile(r"^(\W*)(.*?)(\W*)$", re.S)
@@ -118,6 +180,9 @@ def to_recipe(dec: dict, transcript_words: list[dict] | None = None) -> dict:
         "rendered": ({"code": render.get("code"), "intro_digest": render.get("intro_digest")}
                      if render.get("code") or render.get("intro_digest") else None),
     }
+    co = cold_open_to_recipe(dec)
+    if co:  # no key without a cold open: recipes from before #66 stay as they are
+        out["cold_open"] = co
     return out
 
 
@@ -183,7 +248,7 @@ def from_recipe(recipe: dict, recording: dict, words_audio: list[dict], transcri
     digest = transcript_digest(words_audio)
     want = (recipe.get("transcript") or {}).get("sha256")
     out_dur = sum(e - s for s, e in keeps) + sum(float(i["dur_s"]) for i in inserts)
-    return {
+    dec = {
         "version": 1,
         "input": raw or recording["name"],
         "input_info": info,
@@ -204,6 +269,9 @@ def from_recipe(recipe: dict, recording: dict, words_audio: list[dict], transcri
         "caption_words": cap,
         "recipe": {"word_fixes": recipe.get("word_fixes", [])},
     }
+    if recipe.get("cold_open") and not words_only:  # words_only: the words alone, no render
+        dec["recipe"]["notes"] = cold_open_from_recipe(dec, recipe["cold_open"], float(recording["fps"]))
+    return dec
 
 
 # ------------------------------------------------------------------ command line
@@ -263,6 +331,8 @@ def main(argv=None) -> int:
                       words_only=args.words_only)
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(json.dumps(dec, indent=1))
+    for n in dec["recipe"].get("notes", []):
+        print(f"note: {n}")
     same = dec["transcript"]["same_as_recipe"]
     print(f"decisions: {args.output} ({len(dec['caption_words'])} caption words)")
     if same is False:

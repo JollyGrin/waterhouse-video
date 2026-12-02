@@ -31,7 +31,7 @@ import {
 import { gather } from "./branches";
 import { buildChange, decide, suggest } from "./suggest";
 import { localReelDef } from "./render";
-import { seshExport, writeRecipe } from "./write";
+import { privateColdOpen, seshExport, writeRecipe } from "./write";
 
 // Everything here is made up and tiny: no real recordings, no renders (#64).
 
@@ -255,6 +255,36 @@ describe("nothing private in a committed recipe", () => {
     expect(fileProblems("sessions/2026-11-24-guest/notes.txt", "hi")[0]).toContain("not a file");
     const intro = fileProblems("sessions/2026-11-24-guest/edit.json", JSON.stringify(edit({ intro: { file: "/Users/dean/intro.webm", open_s: 1 } })));
     expect(intro.join(" ")).toContain("path");
+  });
+});
+
+describe("the cold open in a recipe (#66)", () => {
+  const co = () => ({
+    highlights: [
+      { raw: [100, 108.5] as [number, number], topic: "FIRST STUDIO", bleeps: ["f***ing"] },
+      { raw: [400, 409] as [number, number], topic: "TOURING WITH ZEPHYRINE", chapter_raw: 390, bleeps: [],
+        phrases: [{ t: 0, text: "and then we drove all night" }] },
+    ],
+  });
+
+  it("is a valid part of edit.json, and only numbers, short topics and censored words", () => {
+    expect(fileProblems("sessions/2026-11-24-guest/edit.json", JSON.stringify(edit({ cold_open: co() })))).toEqual([]);
+    const bad = co() as { highlights: Record<string, unknown>[] };
+    bad.highlights[0].words = ["hello"];
+    expect(fileProblems("sessions/2026-11-24-guest/edit.json", JSON.stringify(edit({ cold_open: bad as never }))).join(" ")).toContain("not part of a recipe");
+  });
+
+  it("keeps a topic naming a private guest, and corrected captions that quote the interview, on this computer", () => {
+    const e = edit({ cold_open: co() });
+    const moved = privateColdOpen(e, "Zephyrine Okafor", "so and then we drove all night to the gig".split(" "));
+    expect(moved).toEqual({ "2": { topic: "TOURING WITH ZEPHYRINE", phrases: [{ t: 0, text: "and then we drove all night" }] } });
+    expect(e.cold_open!.highlights[1].topic).toBeUndefined();
+    expect(e.cold_open!.highlights[1].phrases).toBeUndefined();
+    expect(e.cold_open!.highlights[0].topic).toBe("FIRST STUDIO");
+    // a public guest and captions that don't quote: all of it stays in the recipe
+    const pub = edit({ cold_open: co() });
+    expect(privateColdOpen(pub, undefined, ["unrelated", "words"])).toEqual({});
+    expect(pub.cold_open!.highlights[1].phrases).toHaveLength(1);
   });
 });
 

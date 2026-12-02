@@ -75,6 +75,8 @@ recomputed.
 | `--lufs` / `--no-loudnorm` | -14 | loudness target (true peak -1 dBTP) / skip it |
 | `--no-intro` | | don't prepend the channel ident (output as before the intro existed) |
 | `--intro FILE` | Fuse | prepend another ident: a video with alpha (see [Intro](#intro)) |
+| `--highlight START-END TOPIC` | | "coming up" cold open before the intro, input time (repeatable, at most 2; see [Cold open](#cold-open)) |
+| `--highlight-chapter START` | highlight start | input time where the previous `--highlight`'s topic starts (the chapter time on its tag) |
 
 `--cut`, `--move-to-front`, `--insert-clip` and `--title-card` take times from the input file, like the review list. Each
 edge is moved to the quietest point in the nearest gap between words. Example (the <guest>
@@ -130,6 +132,89 @@ VP9 alpha with `-c:v libvpx-vp9` before `-i` (the code does this).
 a `<stem>.flac`/`<stem>.wav` next to it, else from the file. The point where the interview
 starts comes from a `<stem>.json` (`{"open_s": 3.933}`), else from the first frame that is
 not fully opaque (mean alpha < 0.999), else the end (hard cut).
+
+## Cold open
+
+An episode can open with a short **"coming up"** teaser: 1–2 highlight moments from later in the
+interview, then the Fuse intro, then the interview as usual. One flag per highlight:
+
+```
+uv run sesh-edit in.mp4 -o out/session.edited.mp4 \
+  --highlight 12:04.2-12:12.6 "First studio in the 90s" --highlight-chapter 11:30 \
+  --highlight 31:40.0-31:48.5 "Leaving the band"        --highlight-chapter 31:02
+```
+
+The time on each tag is a moment in the final video. **Without `--highlight-chapter`, it is the
+highlight's own moment** (where those words play in the finished edit), which matches a YouTube
+chapter only if a chapter starts right there. To make the tag match the chapter, give the
+chapter's start for that highlight: `--highlight-chapter` is **per highlight**, placed right after
+the `--highlight` it belongs to (one each at most, any you leave out use the highlight's own
+start). It takes input time like the highlight. In the example, the first tag shows where the
+11:30 topic starts in the final video and the second where the 31:02 one does, each shifted by
+the cold open and the intro, so they read the same as the chapter list you paste into YouTube.
+
+- **Times are input-file times**, like `--cut`. sesh-edit maps them through the edit's keep
+  segments (and the A/V offset), never by adding a guessed offset. A highlight must start and end
+  in kept material and be one stretch of the edit (no inserted clip or title card inside it).
+- **Pick** one complete thought with its payoff, usually 7–9 s each, 15–18 s in all. At most 2.
+- **Order:** highlight 1 → rewind → highlight 2 → fade to black → Fuse → interview. With one
+  highlight there's no rewind.
+- **Picture and sound** come from the clean cut (no burned captions, so no neighbouring words leak
+  in) and its normalised audio, so the teaser sits at the interview's level.
+- **Motion:** a slow drift, 1.00→1.05 on the first highlight, 1.05→1.00 on the second. Never more
+  than 5 %: the sources are low-res. The picture is upscaled 2× (lanczos) before zoompan, then
+  scaled back, so the drift doesn't jitter.
+- **Tag** (top left, monochrome, monospace bold, black at 60 % with white text): a small
+  `COMING UP` chip, under it a 1100×78 bar with the topic in caps and, right-aligned, the topic's
+  **chapter time in the final video**, and a thin white rule under the bar.
+- **Chapter time:** sesh-edit works it out (above). The tag shows the chapter point's edit time +
+  the cold open + the intro offset. A chapter point that falls in a cut moves to where the edit
+  picks up again.
+- **Captions:** the highlight's own words, phrase by phrase (from the transcript's word times;
+  a new phrase at a sentence end from 2 words, at a comma from 3, after a pause, or at 7 words),
+  bold white sans with a black border, centred, top at y 880 (1080p).
+- **Profanity is bleeped**, always: any swear word (fuck*, shit*, bitch*, cunt*, motherfuck*, ...;
+  the list is `SWEAR_*` in `coldopen.py`) inside a highlight is muted (±20 ms) and replaced by a
+  1 kHz sine 1 dB under the highlight's speech level, and its caption reads `f***ing` (first letter,
+  asterisks, ending kept). YouTube penalises profanity near the start.
+- **Rewind** (between the highlights): the last 1.35 s of highlight 1 (clean picture, no tag)
+  reversed at 3× (0.45 s), 3-frame motion blur (`tmix`), contrast 1.15, saturation 0.6, ending in a
+  0.12 s flash to white. Its sound is the same 1.35 s reversed and pitched up 3× like a record
+  spinback (`areverse,asetrate=sr*3,aresample=sr`), fading out over the flash. Highlight 2 fades in
+  from white over 0.08 s.
+- **Fades:** highlight 1 fades in from black (0.3 s picture, 0.12 s sound); the last highlight
+  fades to black over 0.3 s, sound too.
+- **Fonts:** the tag uses Consolas Bold and the captions Arial Bold (Windows, where real renders
+  run; as approved). Elsewhere: Courier New Bold / Arial Bold on macOS, DejaVu/Liberation on Linux,
+  else the bundled Inter Bold. The text is drawn with Pillow and overlaid, so ffmpeg needs no
+  `drawtext` (the Mac's ffmpeg has none) and no font paths go into filter strings.
+
+What it changes:
+
+- `<name>.edited.mp4` = cold open + the edit as before; the `.srt` and the burned captions are
+  shifted by the cold open's length. `<name>.clean.mp4` stays as it was (reel and upscale input).
+- `decisions.json` gets `cold_open`: per highlight the input range, topic, chapter point, the
+  clean-cut frames it plays, zoom, caption `phrases` (`t` = seconds into the highlight, `text`)
+  and `bleeps` (windows in seconds into the highlight); the rewind's frames and the total. Without
+  `--highlight` the plan has no `cold_open` key at all. `render.cold_open` records the chapter
+  labels and bleep levels used.
+- `--from-decisions` renders the recorded cold open again (hand-edit `phrases` or `topic` there to
+  fix a caption or a topic). `--highlight` with `--from-decisions` plans a new cold open on the
+  existing edit, without re-planning anything else.
+- `sesh-overlay` cuts the same cold open from the upscaled clean cut, at its resolution, in front
+  of the intro (left out with `--partial` if the preview doesn't reach the highlights).
+- The run ends with the cold open's length and a chapter note for the YouTube description, e.g.
+  `chapters: add 16.92 s; first chapters 00:00 Coming up / 00:16 Intro`: every chapter time taken
+  from the edit without a cold open moves by that much.
+- **Interview recipes** (`sessions/<id>/edit.json`, see "An interview's recipe") carry the cold
+  open: `bun run recipe write` keeps each highlight in raw time with its topic, a hand-given chapter
+  point and the censored words it bleeps; `bun run recipe render` plans it again from the
+  transcript, so the render has the same cold open. Caption text corrected by hand is kept too,
+  in the recipe, or in `private/` when it would quote the interview (a topic naming a guest whose
+  name is private also goes there). The recipe's `edit_offset_s` includes the cold open, so the
+  edit times teammates quote in suggestions still land on the right moment.
+- In `sesh-batch`, a job's `"highlights": [{"range": "12:04.2-12:12.6", "topic": "...", "chapter": "11:30"}]`
+  does the same.
 
 ## 1080p / upscaling
 
@@ -264,8 +349,9 @@ bun run recipe check                                         # is everything in 
 - `edit.json`: `sesh-recipe export` of the edit's decisions (`sesh_edit/recipe.py`): the keep
   segments, the A/V offset, the take start, inserts and title cards, the intro, the mix,
   caption fixes, the caption style, a fingerprint of the transcript the captions were made
-  from, and the commit and intro that last rendered it. No caption words, no review list, no
-  pre-take text, no cut contexts, no paths;
+  from, the commit and intro that last rendered it, and the cold open if there is one (its
+  highlights in raw time, topics, hand-given chapter points, censored bleep words; see "Cold
+  open"). No caption words, no review list, no pre-take text, no cut contexts, no paths;
 - `reels/<slug>.json`: a reel's definition (make-reel's, see above) with its spans and word
   fixes in raw time, and the clean cut its crops are measured in (sesh-edit's own, or an
   upscale: method and size);
@@ -439,6 +525,7 @@ uv run sesh-batch $m --status                 # where every job is
 | `name` | required | file name for everything the job writes (letters, digits, `.` `_` `-`) |
 | `url` | required | Dropbox share link (`dl=0` becomes `dl=1`, `rlkey=` is kept), any http(s) link, or a local path |
 | `args` | `[]` | extra `sesh-edit` flags: `--cut`, `--replace`, `--move-to-front`, `--title-card`, `--av-offset`, ... |
+| `highlights` | none | the ["Cold open"](#cold-open): up to 2 `{"range": "12:04.2-12:12.6", "topic": "...", "chapter": "11:30"}` (input times; `chapter` optional) |
 | `approved` | false | render without stopping for review |
 | `upscale` | off | `true`/`"x4plus"` or `"lanczos"`: after the preview, make a comparison sample and stop. The full upscale only starts after `--approve-upscale NAME`; there is no manifest key to skip that stop |
 | `sample_start` / `sample_duration` | 25% in / 25 s | where the sample comes from, in clean-cut time: seconds or `"mm:ss"`. x4plus takes ~1 s per frame on the 3070, so 25 s is ~10 min |
