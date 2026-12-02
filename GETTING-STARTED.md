@@ -390,6 +390,13 @@ Claude Code already installed:
   SessionOpen reveal.
 - **Routing:** every prompt in the table in section 3 was given to Claude
   Code in this folder. Each time it picked the right tool and command.
+- **Suggesting a change (section 7)**, on 2026-12-02 with a made-up
+  recording: from a fresh copy, a Claude session given only plain requests
+  suggested a cut by edit time (without the raw video), a reel swap by
+  *"the bit where she says..."* (with the raw video, transcribed on the spot)
+  and caption fixes, and backed them up; from a second fresh copy, *"what has
+  the team suggested"* listed them, two were accepted and one rejected, and
+  the edit and the reel rendered with exactly those two.
 - **Not tried here:**
   - a real sesh-edit edit, `--review`, a caption fix, a cut or the intro
     hand-off (all need the 3.5 GB model download, which wasn't done on this

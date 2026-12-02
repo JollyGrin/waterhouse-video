@@ -217,7 +217,9 @@ to Dean for review".
    (from the Trello card). If not: a cut by edit time still works (its
    edges are fixed on Dean's computer), and anything else becomes a
    `--note` in your own words with the rough time.
-3. **Make the suggestion**, one per thing they asked for. `--why` is
+3. **Make the suggestion**, one per thing they asked for. Spotted
+   something else (another misspelled word)? Ask before you suggest it:
+   their name goes on it. `--why` is
    their reason in your own words (*"it drags"*; *"no reason given"* if
    they gave none). Never quote the interview in `--why` or `--note`, not
    even without quote marks: the command refuses quote marks, and five of
