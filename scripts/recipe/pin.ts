@@ -224,15 +224,6 @@ export function codeCheck(commit: string, root = ROOT, scope: CodeScope, label: 
   };
 }
 
-export function toolVersions() {
-  const first = (cmd: string | null, args: string[]) => {
-    if (!cmd) return null;
-    const res = spawnSync(cmd, args, { encoding: "utf8" });
-    return res.status === 0 ? (res.stdout || res.stderr).split("\n")[0].trim() : null;
-  };
-  return { ffmpeg: first(findBin("ffmpeg"), ["-version"]), bun: Bun.version, uv: first(Bun.which("uv"), ["--version"]) };
-}
-
 /** Do the installed node packages match package.json's pinned versions (Remotion, fonts)? */
 export function packagesCheck(root = ROOT): Check {
   const label = "node packages";

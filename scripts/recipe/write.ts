@@ -2,7 +2,7 @@
  * Write or refresh an interview's recipe from a finished edit (#64): after Dean's render on
  * the GPU box, or after `bun run recipe render`.
  *
- *   bun run recipe write <name>.decisions.json [--id <id>] [--recording <raw>] [--trello <url>] [--link <dropbox url>] [--guest-private]
+ *   bun run recipe write <name>.decisions.json [--id <id>] [--recording <raw>] [--trello <url>] [--link <dropbox url>] [--guest-private] [--replace-accepted]
  *
  * - edit.json: sesh-recipe export (longform/src/sesh_edit/recipe.py), no words in it;
  * - recording.json: the raw recording's fingerprint, size, length, frame rate and size;
@@ -12,7 +12,9 @@
  *   again), where the raw is, the Dropbox link, and with --guest-private the guest's name.
  *
  * Everything is checked before anything is written: a recipe that would put the
- * interview's words, a link or a path into the public repo is refused.
+ * interview's words, a link or a path into the public repo is refused, and so is a refresh
+ * that would drop changes from accepted suggestions (unless --replace-accepted) or that comes
+ * from a preview render. Once a guest's name is private for an interview, it stays private.
  */
 
 import { spawnSync } from "node:child_process";
@@ -29,6 +31,7 @@ import {
   privateDir,
   rawSpanToClean,
   readPrivate,
+  readReviewed,
   readSession,
   sessionDir,
   SESSION_ID,
@@ -55,6 +58,8 @@ export type WriteOptions = {
   trello?: string;
   link?: string;
   guestPrivate?: boolean;
+  /** Refresh even though it drops changes from suggestions Dean accepted. */
+  replace?: boolean;
   root?: string;
   probe?: (file: string) => RecordingInfo;
   /** sesh-recipe export; tests pass their own. */
@@ -62,6 +67,8 @@ export type WriteOptions = {
 };
 
 type Decisions = {
+  /** Present when the decisions were rebuilt from a recipe (sesh-recipe decisions). */
+  recipe?: unknown;
   input: string;
   input_info: RecordingInfo;
   stats?: { input_duration_s?: number };
@@ -79,6 +86,20 @@ export function seshExport(decisions: string, root = ROOT): EditRecipe {
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+/** The same edit, as far as what plays and its captions go (the render stamp aside). */
+function sameEdit(a: EditRecipe, b: EditRecipe): boolean {
+  const pick = (e: EditRecipe) =>
+    JSON.stringify([
+      e.keep_raw,
+      e.inserts.map(({ path: _p, bytes: _b, ...rest }) => rest),
+      e.word_fixes,
+      e.av_offset_s,
+      e.take_start_audio_s,
+      e.intro?.file ?? null,
+    ]);
+  return pick(a) === pick(b);
 }
 
 /** A session id from an episode name: lowercase letters, digits and dashes. */
@@ -195,6 +216,8 @@ export function writeRecipe(opts: WriteOptions): { id: string; dir: string; note
 
   const edit = (opts.exportEdit ?? ((d: string) => seshExport(d, root)))(decisionsPath);
   const priv = readPrivate(id, root);
+  // once the guest's name is kept private for this interview, it stays private
+  const guestPrivate = opts.guestPrivate || !!priv.artist;
   const reels: Record<string, ReelRecipe> = { ...(old?.reels ?? {}) };
   for (const { def, defPath } of findReels(decisionsPath)) {
     const file = resolve(dirname(defPath), def.episode!.clean);
@@ -217,14 +240,34 @@ export function writeRecipe(opts: WriteOptions): { id: string; dir: string; note
       // not rendered here
     }
     const r = reelToRecipe(def, edit, { width: size.width, height: size.height, method }, rendered);
-    if (opts.guestPrivate && r.artist) {
+    if (guestPrivate && r.artist) {
       priv.artist = r.artist;
       delete r.artist;
     }
     if ((def.segments ?? []).some((s) => s.note)) notes.push(`reel ${r.slug}: its spans' notes stay out of the recipe (they can quote the interview)`);
     reels[r.slug] = r;
   }
-  if (opts.guestPrivate) for (const r of Object.values(reels)) if (r.artist) (priv.artist = r.artist), delete r.artist;
+  if (guestPrivate) for (const r of Object.values(reels)) if (r.artist) (priv.artist = r.artist), delete r.artist;
+
+  /* ---------- never lose what Dean accepted, never commit a preview ---------- */
+
+  if (old && !opts.replace) {
+    const changed = [
+      ...(sameEdit(old.edit, edit) ? [] : ["the edit"]),
+      ...Object.keys(reels).filter((k) => old.reels[k] && JSON.stringify(old.reels[k].spans) !== JSON.stringify(reels[k].spans)).map((k) => `reel ${k}`),
+    ];
+    const accepted = Object.values(readReviewed(id, root)).some((v) => v.status === "accepted");
+    if (changed.length && dec.recipe !== undefined)
+      throw new Error(
+        `Not written: ${changed.join(" and ")} of this render isn't the recipe as it is (a preview with suggestions in?). ` +
+          `Render the recipe itself (bun run recipe render ${id}) and write from that.`,
+      );
+    if (changed.length && accepted)
+      throw new Error(
+        `Not written: ${changed.join(" and ")} would lose changes from suggestions Dean accepted for "${id}". ` +
+          `Render from the recipe (bun run recipe render ${id}) and write from that render, or pass --replace to drop them on purpose.`,
+      );
+  }
 
   /* ---------- check it all before writing anything ---------- */
 

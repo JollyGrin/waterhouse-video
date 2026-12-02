@@ -77,7 +77,14 @@ export type EditRecipe = {
   transcript: { words: number; sha256: string } | null;
   /** The code and intro this exact recipe was last rendered with; null once it changes. */
   rendered: { code: { commit: string; dirty: boolean } | null; intro_digest: string | null } | null;
+  /**
+   * The timeline of the edit as last rendered, kept from the first accepted cut until the next
+   * render: that's the edit people watch, so their edit times are read against it.
+   */
+  as_rendered?: Timeline;
 };
+
+export type Timeline = Pick<EditRecipe, "keep_raw" | "inserts" | "edit_offset_s">;
 
 export type ReelSpan = { raw: [number, number]; shot?: string };
 /** make-reel's WordFix, keyed on the word's raw time. */
@@ -230,6 +237,11 @@ export function writeReviewed(id: string, r: Reviewed, root = ROOT) {
   writeJson(join(sessionDir(id, root), "reviewed.json"), r);
 }
 
+/** The edit as people have watched it: the last render's timeline, if the recipe changed since. */
+export function watched(edit: EditRecipe): EditRecipe {
+  return edit.as_rendered ? { ...edit, ...edit.as_rendered } : edit;
+}
+
 /** A short fingerprint of the edit's timeline (keep segments, inserts, intro offset): what edit times refer to. */
 export function editVersion(edit: EditRecipe): string {
   const what = JSON.stringify([edit.keep_raw, edit.inserts.map((i) => [i.kind, i.before_raw, i.dur_s]), edit.edit_offset_s]);
@@ -238,11 +250,20 @@ export function editVersion(edit: EditRecipe): string {
 
 /* ---------- the timeline: raw <-> clean <-> edit ---------- */
 
-/** Where an insert goes: before the first keep segment (in play order) starting at or after its anchor (recipe.py insert_index). */
+/**
+ * Where an insert goes (recipe.py insert_index): before the keep segment that starts at its
+ * anchor; if a cut took that start away, before the one that now starts first after it in
+ * the recording, whatever its place in the play order.
+ */
 export function insertIndex(keeps: [number, number][], beforeRaw: number | null): number {
   if (beforeRaw === null) return keeps.length;
-  const i = keeps.findIndex(([s]) => s >= beforeRaw - 1e-6);
-  return i < 0 ? keeps.length : i;
+  const exact = keeps.findIndex(([s]) => Math.abs(s - beforeRaw) < 1e-6);
+  if (exact >= 0) return exact;
+  let best = -1;
+  keeps.forEach(([s], i) => {
+    if (s > beforeRaw && (best < 0 || s < keeps[best][0])) best = i;
+  });
+  return best < 0 ? keeps.length : best;
 }
 
 export function timeline(edit: Pick<EditRecipe, "keep_raw" | "inserts">): TimeMap {
@@ -346,11 +367,20 @@ export function snapEdge(t: number, words: RawWord[]): number {
   return round3(Math.max(0, Math.min(hi, Math.max(lo, t))));
 }
 
+/** The words come up more than once: `at` is where each one starts (raw). */
+export class AmbiguousPhrase extends Error {
+  constructor(readonly at: number[]) {
+    super(`those words come up ${at.length} times`);
+  }
+}
+
 /** The raw span of the words from `phrase` up to the end of `until` (or the phrase alone), nearest `nearRaw`. */
 export function phraseSpan(words: RawWord[], phrase: string, until?: string, nearRaw?: number): [number, number] {
   const cw = words.map((w) => ({ t: w.start, d: w.end - w.start, w: w.word, br: false }));
-  const hit = findPhrase(cw, phrase, nearRaw)[0];
+  const hits = findPhrase(cw, phrase, nearRaw);
+  const hit = hits[0];
   if (!hit) throw new Error(`couldn't find those words in the edit (matching ignores case and punctuation: try fewer, or other, words)`);
+  if (hits.length > 1 && nearRaw === undefined) throw new AmbiguousPhrase(hits.map((h) => h.start));
   if (!until) return [hit.start, hit.end];
   const end = findPhrase(cw.slice(hit.index), until)[0];
   if (!end) throw new Error(`found the start, but not the end words after it`);
@@ -398,6 +428,8 @@ export function applyChange(s: Session, change: Change): Session {
   switch (change.type) {
     case "cut": {
       const before = out.edit.keep_raw.reduce((n, [a, b]) => n + b - a, 0);
+      if (!out.edit.as_rendered)
+        out.edit.as_rendered = JSON.parse(JSON.stringify({ keep_raw: out.edit.keep_raw, inserts: out.edit.inserts, edit_offset_s: out.edit.edit_offset_s }));
       out.edit.keep_raw = cutKeeps(out.edit.keep_raw, change.raw);
       const after = out.edit.keep_raw.reduce((n, [a, b]) => n + b - a, 0);
       if (before - after < 0.05) throw new Error("that part is already cut from the edit");
@@ -624,6 +656,7 @@ const EDIT = obj({
   word_fixes: req(arr(obj({ from: req(shortWord), to: req(shortWord), raw: opt(num) }))),
   transcript: req(nul(obj({ words: req(num), sha256: req(sha(64)) }))),
   rendered: req(nul(obj({ code: req(nul(code)), intro_digest: req(nul(sha(64))) }))),
+  as_rendered: opt(obj({ keep_raw: req(arr(pair)), inserts: req(arr(INSERT)), edit_offset_s: req(num) })),
 });
 
 const REEL = obj({
@@ -755,7 +788,7 @@ export const round4 = (x: number) => Math.round(x * 10000) / 10000;
 /** m:ss.s */
 export function clock(s: number): string {
   const sign = s < 0 ? "-" : "";
-  const a = Math.abs(s);
+  const a = Math.round(Math.abs(s) * 10) / 10;
   const m = Math.floor(a / 60);
   return `${sign}${m}:${(a - m * 60).toFixed(1).padStart(4, "0")}`;
 }

@@ -28,6 +28,7 @@ import {
   cleanSizeProblem,
   codeCheck,
   distinctCleans,
+  introDigest,
   findByName,
   formatReport,
   packagesCheck,
@@ -83,7 +84,7 @@ export function locateRaw(s: Session, given?: string, root = ROOT): string {
  * `recipe` is the (possibly previewed) recipe to build from; clips and a custom intro get
  * their paths on this computer.
  */
-export function buildDecisions(s: Session, raw: string | null, root = ROOT): string {
+export function buildDecisions(s: Session, raw: string | null, root = ROOT, wordsOnly = false): string {
   const out = outDir(s.id, root);
   mkdirSync(out, { recursive: true });
   const priv = readPrivate(s.id, root);
@@ -92,13 +93,13 @@ export function buildDecisions(s: Session, raw: string | null, root = ROOT): str
   for (const ins of local.inserts)
     if (ins.kind === "clip") {
       const p = where(ins.file);
-      if (!p) throw new Error(`the edit inserts ${ins.file}, which isn't on this computer: put it next to the raw recording`);
-      ins.path = resolve(p);
+      if (p) ins.path = resolve(p);
+      else if (!wordsOnly) throw new Error(`the edit inserts ${ins.file}, which isn't on this computer: put it next to the raw recording`);
     }
   if (local.intro?.custom) {
     const p = where(local.intro.file);
-    if (!p) throw new Error(`the edit uses a custom intro, ${local.intro.file}, which isn't on this computer: put it next to the raw recording`);
-    local.intro.path = resolve(p);
+    if (p) local.intro.path = resolve(p);
+    else if (!wordsOnly) throw new Error(`the edit uses a custom intro, ${local.intro.file}, which isn't on this computer: put it next to the raw recording`);
   }
   const recipeFile = join(out, `${s.id}.recipe.json`);
   writeFileSync(recipeFile, JSON.stringify(local, null, 1));
@@ -112,6 +113,7 @@ export function buildDecisions(s: Session, raw: string | null, root = ROOT): str
       "--info", infoFile,
       "--transcript", transcriptFile(s.id, root),
       ...(raw ? ["--raw", raw] : []),
+      ...(wordsOnly ? ["--words-only"] : []),
       "--work-dir", join(out, `${s.id}.work`),
       "-o", localDecisions(s.id, root),
     ],
@@ -175,8 +177,19 @@ export type RenderOptions = {
   with?: Suggestion[];
   exact?: boolean;
   cutOnly?: boolean;
+  /** Allow an x4plus upscale (hours: the GPU box only). */
+  x4plus?: boolean;
   root?: string;
 };
+
+/** Where this computer's copy of the edit's intro is (sesh-edit's built one, or a custom one next to the raw). */
+function introFile(s: Session, raw: string, root: string): string | null {
+  const intro = s.edit.intro;
+  if (!intro) return null;
+  if (intro.custom) return readPrivate(s.id, root).files?.[intro.file] ?? findByName({ name: intro.file }, recordingFolders([resolve(raw, "..")]));
+  const p = join(root, "longform", "src", "sesh_edit", "assets", "intro", intro.file);
+  return existsSync(p) ? p : null;
+}
 
 function probeOut(file: string): string {
   const p = probeRecording(file);
@@ -208,6 +221,22 @@ export async function renderSession(opts: RenderOptions): Promise<string[]> {
     return opts.exact ? { ...c, detail: [...(c.detail ?? []), fix] } : { ...c, warn: true, detail: [...(c.detail ?? []), "rendering with this checkout's code (newer); --exact refuses instead"] };
   };
   checks.push(code(s.edit.rendered?.code?.commit, "edit", "the edit"));
+  // the intro is built on each computer (bun run render:intro): a different build changes the edit and its timing
+  const intro = introFile(s, raw, root);
+  const wantIntro = s.edit.rendered?.intro_digest;
+  if (s.edit.intro && !intro)
+    checks.push({ label: `the intro ${s.edit.intro.file}`, ok: false, detail: [s.edit.intro.custom ? "not on this computer: put it next to the raw recording" : "not built yet: bun run render:intro"] });
+  else if (intro && wantIntro && introDigest(intro) !== wantIntro) {
+    const detail = ["this computer's intro isn't the one the edit was last rendered with (built from other code, or changed since)"];
+    checks.push(opts.exact ? { label: "the intro", ok: false, detail } : { label: "the intro", ok: false, warn: true, detail: [...detail, "rendering with this one; --exact refuses instead"] });
+  } else if (intro) checks.push({ label: "the intro", ok: true });
+  const slow = reels.filter((r) => s.reels[r].clean.method === "x4plus");
+  if (slow.length && !opts.x4plus && !opts.cutOnly)
+    checks.push({
+      label: `reel ${slow.join(", ")} is cut from an x4plus upscale`,
+      ok: false,
+      detail: ["that upscale takes hours and runs on the GPU box only: render it there with --x4plus, or leave the reel out (--only edit)"],
+    });
   for (const slug of reels) checks.push(code(s.reels[slug].rendered?.commit, "reel", `reel ${slug}`));
   if (reels.length && !opts.cutOnly) checks.push(packagesCheck(root));
   const report = formatReport(checks);
@@ -247,6 +276,7 @@ export async function renderSession(opts: RenderOptions): Promise<string[]> {
     if (only.includes("edit") && saved.edit.rendered === null && ver && !ver.dirty) {
       const d = JSON.parse(readFileSync(decisions, "utf8"));
       saved.edit.rendered = { code: d.render?.code ?? ver, intro_digest: d.render?.intro_digest ?? null };
+      delete saved.edit.as_rendered; // this render is now the edit people watch
       stamped = true;
     }
     for (const slug of reels)

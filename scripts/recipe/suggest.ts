@@ -8,6 +8,7 @@
  * reviewed.json; rejecting records the verdict only.
  */
 
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "../template-media";
@@ -15,6 +16,7 @@ import { gather, type Found } from "./branches";
 import { git } from "./pin";
 import { buildDecisions, locateRaw } from "./render";
 import {
+  AmbiguousPhrase,
   applyChange,
   cleanRangeToRaw,
   cleanToEdit,
@@ -42,6 +44,7 @@ import {
   type RawWord,
   type Session,
   type Suggestion,
+  watched,
 } from "./recipe";
 
 /** Today on this computer, yyyy-mm-dd. */
@@ -51,24 +54,32 @@ export const nameSlug = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, "-
 
 /**
  * This computer's words for the interview (raw time), building them when needed: from the
- * transcript if there is one, else from the raw recording (transcribed once). null when
- * neither is here: then a suggestion can only be a note, or a cut by edit time.
+ * transcript if there is one, else from the raw recording (transcribed once, unless
+ * `transcribe: false`). null when they can't be had: then a suggestion can only be a note, or
+ * a cut by edit time. With `need`, that's an error instead.
  */
-export function wordsFor(s: Session, opts: { recording?: string; root?: string; need?: boolean } = {}): RawWord[] | null {
+export function wordsFor(
+  s: Session,
+  opts: { recording?: string; root?: string; need?: boolean; transcribe?: boolean } = {},
+): RawWord[] | null {
   const root = opts.root ?? ROOT;
   const have = localWords(s.id, root);
   if (have && !opts.recording) return have;
-  let raw: string | null = null;
+  const transcript = existsSync(transcriptFile(s.id, root));
+  if (!transcript && opts.transcribe === false && !opts.need) return null;
   try {
-    raw = locateRaw(s, opts.recording, root);
-  } catch (err) {
-    if (!existsSync(transcriptFile(s.id, root))) {
-      if (opts.need) throw err;
-      return null;
+    let raw: string | null = null;
+    try {
+      raw = locateRaw(s, opts.recording, root);
+    } catch (err) {
+      if (!transcript) throw err;
     }
+    buildDecisions(s, raw, root, true);
+    return localWords(s.id, root);
+  } catch (err) {
+    if (opts.need) throw err;
+    return null;
   }
-  buildDecisions(s, raw, root);
-  return localWords(s.id, root);
 }
 
 export type SuggestInput = {
@@ -127,6 +138,10 @@ function cutRaw(s: Session, range: [number, number], words: RawWord[] | null): {
   return { raw: raw.filter(([x, y]) => y - x > 0.01), snapped: true };
 }
 
+/**
+ * The change `input` describes. `s` is the interview as people watched it (its edit's
+ * timeline is the last render's: `watched`), since that's what their times and words refer to.
+ */
 export function buildChange(s: Session, input: SuggestInput, words: RawWord[] | null): Change {
   const kinds = [input.cut, input.reel, input.fix, input.note].filter((x) => x !== undefined).length;
   if (kinds !== 1) throw new Error("a suggestion is one thing: a cut, a reel change, a caption fix or a note");
@@ -138,11 +153,16 @@ export function buildChange(s: Session, input: SuggestInput, words: RawWord[] | 
     const m = input.fix.match(/^\s*([^=]+?)\s*=\s*([^=]+?)\s*$/);
     if (!m) throw new Error(`"${input.fix}": say the fix as wrong=right, like Marlo=Marlowe`);
     const [, from, to] = m;
-    if (input.at === undefined) return { type: "word", from, to };
-    if (!words) throw new Error("to fix one word at a time I need the words (the raw recording); without it the fix can be for every occurrence");
+    if (/\s/.test(from) || /\s/.test(to))
+      throw new Error("a caption fix is one word for one word (each word on its own, or a --note for Dean)");
     const tm = timeline(s.edit);
-    const near = editToClean(s.edit, input.at);
     const rx = new RegExp(`^\\W*${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\W*$`, "i");
+    if (input.at === undefined) {
+      if (words && !keptWords(tm, words).some((w) => rx.test(w.word))) throw new Error(`there's no "${from}" in the captions`);
+      return { type: "word", from, to };
+    }
+    if (!words) throw new Error("to fix one word at a time I need the words (the raw recording); without it the fix can be for every occurrence");
+    const near = editToClean(s.edit, input.at);
     const hits = keptWords(tm, words)
       .filter((w) => rx.test(w.word))
       .map((w) => ({ w, d: Math.abs((rawToClean(tm, w.start, "start") ?? Infinity) - near) }))
@@ -171,7 +191,14 @@ export function buildChange(s: Session, input: SuggestInput, words: RawWord[] | 
     const kept = keptWords(tm, words);
     // nearRaw: the raw time at that point of the edit
     const nearRaw = near === undefined ? undefined : cleanRangeToRaw(tm, Math.max(0, near), Math.max(0, near) + 0.01).raw[0]?.[0];
-    const [a, b] = phraseSpan(kept, input.phrase, input.until, nearRaw);
+    let a: number, b: number;
+    try {
+      [a, b] = phraseSpan(kept, input.phrase, input.until, nearRaw);
+    } catch (err) {
+      if (!(err instanceof AmbiguousPhrase)) throw err;
+      const at = err.at.map((t) => clock(cleanToEdit(s.edit, rawToClean(tm, t, "start") ?? 0))).join(", ");
+      throw new Error(`those words come up ${err.at.length} times in the edit (at ${at}): say which with --near <edit time>`);
+    }
     raw = [snapEdge(a, kept), snapEdge(b, kept)];
     snapped = true;
   } else if (input.edit) {
@@ -189,18 +216,23 @@ export function buildChange(s: Session, input: SuggestInput, words: RawWord[] | 
 export function suggest(input: SuggestInput): { sug: Suggestion; file: string; effect: string } {
   const root = input.root ?? ROOT;
   const s = readSession(input.id, root);
+  // the edit people watched: the last render's, if accepted cuts changed the recipe since
+  const seen: Session = { ...s, edit: watched(s.edit) };
   const needWords = !!(input.phrase || input.at !== undefined);
-  const words = input.note !== undefined && !needWords ? null : wordsFor(s, { recording: input.recording, root, need: needWords });
-  const change = buildChange(s, input, words);
+  // words are a must only to find a bit by its words; otherwise they just keep a cut's edges out of
+  // words, and are worth a transcription only when the transcript is here already
+  const words = input.note !== undefined ? null : wordsFor(s, { recording: input.recording, root, need: needWords, transcribe: needWords });
+  const change = buildChange(seen, input, words);
   const after = applyChange(s, change); // throws if it doesn't fit
   const by = input.by ?? who(root);
-  const what = input.note !== undefined ? input.note.trim() : describe(s, change);
+  const what = input.note !== undefined ? input.note.trim() : describe(seen, change);
   const date = today();
   const dir = join(sessionDir(s.id, root), "suggestions");
-  let n = 1;
-  const idOf = (k: number) => `${date.replace(/-/g, "")}-${nameSlug(by)}-${k}`;
-  while (existsSync(join(dir, `${idOf(n)}.json`))) n++;
-  const sug: Suggestion = { _times: TIMES, id: idOf(n), by, on: date, what, why: input.why.trim(), change, base: editVersion(s.edit) };
+  // never the same name as one on another branch or computer: a short random part
+  let id: string;
+  do id = `${date.replace(/-/g, "")}-${nameSlug(by)}-${randomBytes(2).toString("hex")}`;
+  while (existsSync(join(dir, `${id}.json`)));
+  const sug: Suggestion = { _times: TIMES, id, by, on: date, what, why: input.why.trim(), change, base: editVersion(seen.edit) };
   const file = join(dir, `${sug.id}.json`);
   const problems = fileProblems(`sessions/${s.id}/suggestions/${sug.id}.json`, JSON.stringify(sug), transcriptWords(s.id, root));
   if (problems.length) throw new Error(`Not saved:\n  ${problems.join("\n  ")}`);
@@ -274,6 +306,8 @@ export function decide(
   });
   const words = unsnapped ? wordsFor(s, { recording: opts.recording, root }) : localWords(id, root);
   const out: string[] = [];
+  const copies: { file: string; sug: Suggestion }[] = [];
+  const base = editVersion(watched(s.edit));
   for (const sid of ids) {
     const f = byId.get(sid);
     if (!f) throw new Error(`there's no suggestion "${sid}" for ${id} (bun run recipe suggestions ${id} lists them)`);
@@ -287,18 +321,20 @@ export function decide(
       }
       if ("snapped" in change && !change.snapped)
         out.push(`${sid}: worked out without the words, and they aren't on this computer either: its edges weren't moved into pauses, check the render`);
-      if (f.sug.base !== editVersion(readSession(id, root).edit))
-        out.push(`${sid}: made against an earlier version of the edit (its times are of that one; the change still points at the same moment)`);
+      if (f.sug.base !== base)
+        out.push(`${sid}: made while an earlier render was the edit people watched; it's stored in raw recording time, so it still points at the same moment`);
     }
     reviewed[sid] = { status, by: opts.by ?? who(root), on: today(), ...(opts.why ? { why: opts.why } : {}) };
-    // the suggestion file comes along, so the shared version keeps what was decided on
-    const file = join(sessionDir(id, root), "suggestions", f.file);
-    if (!existsSync(file)) {
-      mkdirSync(join(file, ".."), { recursive: true });
-      writeFileSync(file, JSON.stringify(f.sug, null, 1) + "\n");
-    } else if (readFileSync(file, "utf8").trim() !== JSON.stringify(f.sug, null, 1)) out.push(`${sid}: kept this computer's copy of the file`);
+    copies.push({ file: join(sessionDir(id, root), "suggestions", f.file), sug: f.sug });
     out.push(`${status === "accepted" ? "Accepted" : "Rejected"}: ${f.sug.what} (${f.sug.by})`);
   }
+  // all of them applied: only now write anything. The suggestion files come along, so the
+  // shared version keeps what was decided on.
+  for (const c of copies)
+    if (!existsSync(c.file)) {
+      mkdirSync(join(c.file, ".."), { recursive: true });
+      writeFileSync(c.file, JSON.stringify(c.sug, null, 1) + "\n");
+    } else if (readFileSync(c.file, "utf8").trim() !== JSON.stringify(c.sug, null, 1)) out.push(`${c.sug.id}: kept this computer's copy of the file`);
   if (status === "accepted") writeSession(s);
   writeReviewed(id, reviewed, root);
   return out;

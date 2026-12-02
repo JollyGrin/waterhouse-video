@@ -39,7 +39,7 @@ def decisions(tmp_path):
         "pretake": {"take_start_s": 5.0, "llm_take_start_s": 5.0, "text": "Welcome zanzibar", "reason": "testing testing is chatter",
                     "auto_cut": True, "cut_end_s": 4.7},
         "review": [{"start_s": 8.0, "end_s": 9.0, "kind": "restart", "note": "he says quokka twice"}],
-        "stats": {"input_duration_s": 12.0, "planned_output_duration_s": 6.0, "fillers_cut": 1},
+        "stats": {"input_duration_s": 12.0, "planned_output_duration_s": 6.0, "fillers_cut": 1, "seconds_removed_by_kind": {}},
         "replacements": [{"start": 9.0, "from": "marlo", "to": "Marlowe"}],
         "cuts": [{"start": 0, "end": 4.7, "kind": "pretake"},
                  {"start": 6.1, "end": 6.6, "kind": "filler", "words": ["[UM]"], "context": "zanzibar [UM] Marlo,"}],
@@ -103,6 +103,23 @@ def test_a_cut_moves_the_inserts_with_their_segment():
     assert recipe.insert_index(keeps, 6.6) == 1
     assert recipe.insert_index([[4.7, 6.1], [7.0, 11.0]], 6.6) == 1  # its segment lost its start to a cut
     assert recipe.insert_index(keeps, None) == 2
+    # a part moved to the front comes from late in the recording: it must not catch the anchor
+    moved = [[600, 620], [5, 100], [100.5, 200], [200, 600]]
+    assert recipe.insert_index(moved, 100.5) == 2
+    assert recipe.insert_index([[600, 620], [5, 100], [101.0, 200], [200, 600]], 100.5) == 2  # start cut away
+    assert recipe.insert_index(moved, 700) == 4
+
+
+def test_words_without_the_inserted_clip(tmp_path):
+    dec, t = decisions(tmp_path)
+    r = recipe.to_recipe(dec, WORDS)  # the clip has no path on this computer
+    rec = {"name": "x.mp4", "duration": 12.0, "fps": 25.0, "width": 640, "height": 360}
+    try:
+        recipe.from_recipe(r, rec, WORDS)
+        raise AssertionError("a render needs the clip")
+    except SystemExit as e:
+        assert "set.mp4" in str(e)
+    assert recipe.from_recipe(r, rec, WORDS, words_only=True)["caption_words"]
 
 
 def test_another_transcript_is_noticed(tmp_path):
@@ -124,3 +141,56 @@ def test_cli_export_then_decisions(tmp_path):
                         "--transcript", str(t), "-o", str(tmp_path / "out.decisions.json")]) == 0
     back = json.loads((tmp_path / "out.decisions.json").read_text())
     assert back["keep_segments"] == dec["keep_segments"] and back["inserts"][0]["before"] == 1
+
+
+def _probe_frames(path):
+    import subprocess
+    out = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
+                          "stream=nb_read_frames:format=duration", "-of", "json", str(path)],
+                         capture_output=True, text=True, check=True).stdout
+    j = json.loads(out)
+    return int(j["streams"][0]["nb_read_frames"]), round(float(j["format"]["duration"]), 3)
+
+
+def test_raw_plus_recipe_renders_the_same_edit(tmp_path):
+    """Acceptance (#64): the raw recording + the recipe + the same code re-render the same clean cut and
+    edit: frame count and length equal, captions equal with the same transcript. Tiny synthetic clip."""
+    import shutil
+    import subprocess
+
+    import pytest
+    from sesh_edit import cli
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    raw = tmp_path / "raw.mp4"
+    try:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=12",
+                        "-f", "lavfi", "-i", "sine=frequency=300:duration=12", "-f", "lavfi", "-i", "sine=frequency=500:duration=12",
+                        "-filter_complex", "[1:a][2:a]amerge=inputs=2[a]", "-map", "0:v", "-map", "[a]",
+                        "-c:v", "libx264", "-c:a", "aac", str(raw)], check=True, capture_output=True)
+    except subprocess.CalledProcessError as e:
+        pytest.skip(f"ffmpeg can't make the test clip here: {e.stderr[-200:]!r}")
+    dec, t = decisions(tmp_path)
+    dec |= {"input": str(raw), "input_info": {"width": 160, "height": 90, "fps": 25.0, "duration": 12.0}, "intro": None, "inserts": dec["inserts"][:1],  # the title card
+            "audio": {"mix": "centred", "loudnorm": None}, "style": {}, "params": {"fillers": ["um", "uh"], "fade_ms": 10.0}}
+    dec["render"] = None
+    # as sesh-edit does: its --replace is applied to the words before the captions are made
+    fixed, _ = recipe.fix_words(WORDS, [{"raw": round(9.0 - OFF, 3), "from": "marlo", "to": "Marlowe"}], OFF)
+    dec["caption_words"] = caption_words([dict(w, start=w["start"] - OFF, end=w["end"] - OFF) for w in fixed], 5.0 - OFF, ["um", "uh"])
+    orig = tmp_path / "orig" / "ep.decisions.json"
+    orig.parent.mkdir()
+    orig.write_text(json.dumps(dec))
+    assert cli.main([str(raw), "--from-decisions", str(orig), "-o", str(orig.parent / "ep.edited.mp4")]) == 0
+
+    r = recipe.to_recipe(dec, WORDS)
+    rec = {"name": "raw.mp4", "duration": 12.0, "fps": 25.0, "width": 160, "height": 90}
+    again = tmp_path / "again" / "ep.decisions.json"
+    again.parent.mkdir()
+    again.write_text(json.dumps(recipe.from_recipe(r, rec, WORDS, str(t), str(raw))))
+    assert cli.main([str(raw), "--from-decisions", str(again), "-o", str(again.parent / "ep.edited.mp4")]) == 0
+
+    for name in ("ep.edited.mp4", "ep.clean.mp4"):
+        assert _probe_frames(orig.parent / name) == _probe_frames(again.parent / name), name
+    assert (orig.parent / "ep.edited.srt").read_text() == (again.parent / "ep.edited.srt").read_text()
+    assert "PART TWO" not in (orig.parent / "ep.edited.srt").read_text() and (orig.parent / "ep.edited.srt").read_text()

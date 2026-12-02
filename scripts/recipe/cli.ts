@@ -3,9 +3,9 @@
  * Claude runs these; nobody needs to type them. AGENTS.md, "Suggesting a change to an
  * interview", says when to run which.
  *
- *   list                                  every interview with a recipe
+ *   list                                  every interview with a recipe, its reels' clips in edit time
  *   which <raw file>                      which interview a downloaded raw recording is (by fingerprint)
- *   write <name>.decisions.json [--id <id>] [--recording <raw>] [--trello <url>] [--link <dropbox>] [--guest-private]
+ *   write <name>.decisions.json [--id <id>] [--recording <raw>] [--trello <url>] [--link <dropbox>] [--guest-private] [--replace-accepted]
  *                                         write or refresh sessions/<id>/ after a render (Dean)
  *   words <id> [--recording <raw>] [--print]
  *                                         get the words ready on this computer (transcribes the raw once);
@@ -21,7 +21,7 @@
  *   suggestions <id> [--no-fetch]         every suggestion, from every branch: open, accepted, rejected
  *   accept <id> <suggestion>... [--recording <raw>] [--no-fetch]
  *   reject <id> <suggestion>... [--why "<reason>"] [--no-fetch]
- *   render <id> [--recording <raw>] [--only edit|<reel>,...] [--with <suggestion>,...] [--exact] [--cut-only]
+ *   render <id> [--recording <raw>] [--only edit|<reel>,...] [--with <suggestion>,...] [--exact] [--cut-only] [--x4plus]
  *   check [<id>...]                       is everything in sessions/ fine to be public
  *
  * Times: edit times are what people see in the finished edit (m:ss or m:ss.s).
@@ -34,6 +34,7 @@ import { renderSession } from "./render";
 import {
   cleanToEdit,
   clock,
+  editSpan,
   editToClean,
   keptWords,
   listSessions,
@@ -50,7 +51,7 @@ import {
 import { decide, effect, line, suggest, wordsFor } from "./suggest";
 import { writeRecipe } from "./write";
 
-const FLAGS = new Set(["--add", "--dry-run", "--exact", "--cut-only", "--no-fetch", "--guest-private", "--print"]);
+const FLAGS = new Set(["--add", "--dry-run", "--exact", "--cut-only", "--no-fetch", "--guest-private", "--print", "--replace-accepted", "--x4plus"]);
 
 function parse(argv: string[]) {
   const pos: string[] = [];
@@ -87,11 +88,12 @@ async function main() {
       for (const id of ids) {
         const s = readSession(id);
         const len = cleanToEdit(s.edit, timeline(s.edit).total);
-        const reels = Object.keys(s.reels);
-        console.log(
-          `${id}: raw ${s.recording.name} (${clock(s.recording.duration)}), edit ${clock(len)}` +
-            `${reels.length ? `, reels ${reels.join(", ")}` : ""}, ${readSuggestions(id).length} suggestion file(s) here`,
-        );
+        console.log(`${id}: raw ${s.recording.name} (${clock(s.recording.duration)}), edit ${clock(len)}, ${readSuggestions(id).length} suggestion file(s) here`);
+        if (s.edit.as_rendered) console.log("  (accepted changes since the last render: times below are of the recipe as it is now)");
+        for (const r of Object.values(s.reels)) {
+          console.log(`  reel ${r.slug}: "${r.title}"`);
+          r.spans.forEach((sp, i) => console.log(`    clip ${i + 1}: ${editSpan(s, sp.raw)}${sp.shot ? ` (${sp.shot})` : ""}`));
+        }
       }
       return;
     }
@@ -104,9 +106,17 @@ async function main() {
     }
 
     case "write": {
-      need(pos, 1, "write <name>.decisions.json [--id <id>] [--recording <raw>] [--trello <url>] [--link <dropbox url>] [--guest-private]");
+      need(pos, 1, "write <name>.decisions.json [--id <id>] [--recording <raw>] [--trello <url>] [--link <dropbox url>] [--guest-private] [--replace-accepted]");
       known(["id", "recording", "trello", "link"]);
-      const r = writeRecipe({ decisions: pos[0], id: opt.id, recording: opt.recording, trello: opt.trello, link: opt.link, guestPrivate: flags.has("--guest-private") });
+      const r = writeRecipe({
+        decisions: pos[0],
+        id: opt.id,
+        recording: opt.recording,
+        trello: opt.trello,
+        link: opt.link,
+        guestPrivate: flags.has("--guest-private"),
+        replace: flags.has("--replace-accepted"),
+      });
       console.log(`Wrote the recipe of "${r.id}": ${r.dir}`);
       console.log(`  edit ${clock(cleanToEdit(r.session.edit, timeline(r.session.edit).total))}; reels: ${Object.keys(r.session.reels).join(", ") || "none"}`);
       for (const n of r.notes) console.log(`  Note: ${n}`);
@@ -214,7 +224,7 @@ async function main() {
     }
 
     case "render": {
-      need(pos, 1, "render <id> [--recording <raw>] [--only edit|<reel>,...] [--with <suggestion>,...] [--exact] [--cut-only]");
+      need(pos, 1, "render <id> [--recording <raw>] [--only edit|<reel>,...] [--with <suggestion>,...] [--exact] [--cut-only] [--x4plus]");
       known(["recording", "only", "with"]);
       const withIds = (opt.with ?? "").split(",").filter(Boolean);
       const sugs = withIds.length ? gather(pos[0], { fetch }).found : [];
@@ -230,6 +240,7 @@ async function main() {
         with: preview,
         exact: flags.has("--exact"),
         cutOnly: flags.has("--cut-only"),
+        x4plus: flags.has("--x4plus"),
       });
       console.log(`\nDone.\n${results.join("\n")}`);
       return;

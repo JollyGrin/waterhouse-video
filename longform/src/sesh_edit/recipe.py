@@ -140,19 +140,24 @@ def fix_words(words: list[dict], fixes: list[dict], off: float) -> tuple[list[di
 
 
 def insert_index(keeps: list[list[float]], before_raw: float | None) -> int:
-    """Where an insert goes: before the first keep segment (in play order) starting at or after its anchor."""
+    """Where an insert goes: before the keep segment that starts at its anchor; if a cut took that
+    start away, before the segment that now starts first after it in the recording (whatever its
+    place in the play order: a part moved to the front comes from later in the recording)."""
     if before_raw is None:
         return len(keeps)
     for i, (s, _) in enumerate(keeps):
-        if s >= before_raw - 1e-6:
+        if abs(s - before_raw) < 1e-6:
             return i
-    return len(keeps)
+    later = [(s, i) for i, (s, _) in enumerate(keeps) if s > before_raw]
+    return min(later)[1] if later else len(keeps)
 
 
 def from_recipe(recipe: dict, recording: dict, words_audio: list[dict], transcript_path: str | None = None,
-                raw: str | None = None) -> dict:
+                raw: str | None = None, words_only: bool = False) -> dict:
     """A full decisions file (what sesh-edit --from-decisions renders) from a recipe, the raw
-    recording's identity (recording.json) and its transcript (audio time)."""
+    recording's identity (recording.json) and its transcript (audio time). `words_only`: for the
+    caption words alone (finding a bit by its words), so inserted clips and a custom intro needn't
+    be on this computer; such a file can't be rendered."""
     if recipe.get("format") != FORMAT:
         raise SystemExit(f"recipe format {recipe.get('format')}: this sesh-edit reads format {FORMAT} (get the latest work)")
     off = float(recipe["av_offset_s"])
@@ -165,12 +170,12 @@ def from_recipe(recipe: dict, recording: dict, words_audio: list[dict], transcri
         d = {k: v for k, v in ins.items() if k not in ("before_raw", "file", "bytes")}
         d["before"] = insert_index(keeps, ins.get("before_raw"))
         if ins["kind"] == "clip":
-            if not ins.get("path"):
+            if not ins.get("path") and not words_only:
                 raise SystemExit(f"the edit inserts {ins['file']}, which isn't on this computer")
-            d["path"] = ins["path"]
+            d["path"] = ins.get("path")
         inserts.append(d)
     intro = recipe.get("intro")
-    if intro and intro.get("custom"):
+    if intro and intro.get("custom") and not (words_only and not intro.get("path")):
         if not intro.get("path"):
             raise SystemExit(f"the edit uses a custom intro, {intro['file']}, which isn't on this computer")
         intro = {k: v for k, v in intro.items() if k not in ("custom", "path")} | {"file": intro["path"]}
@@ -227,6 +232,7 @@ def main(argv=None) -> int:
     de.add_argument("--transcript", required=True, help="the cached transcript (made from --raw if it isn't there)")
     de.add_argument("--raw", help="the raw recording on this computer")
     de.add_argument("--work-dir", help="where the transcription's audio goes (default: next to -o)")
+    de.add_argument("--words-only", action="store_true", help="only for the words: inserted clips needn't be here")
     de.add_argument("-o", "--output", required=True)
     args = ap.parse_args(argv)
 
@@ -253,7 +259,8 @@ def main(argv=None) -> int:
         words = _transcribe(args.raw, Path(args.work_dir) if args.work_dir else Path(args.output).with_suffix(".work"))
         tpath.parent.mkdir(parents=True, exist_ok=True)
         tpath.write_text(json.dumps({"asr_model": ASR_MODEL, "align_model": ALIGN_MODEL, "words": words}))
-    dec = from_recipe(recipe, recording, words, str(tpath.resolve()), str(Path(args.raw).resolve()) if args.raw else None)
+    dec = from_recipe(recipe, recording, words, str(tpath.resolve()), str(Path(args.raw).resolve()) if args.raw else None,
+                      words_only=args.words_only)
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(json.dumps(dec, indent=1))
     same = dec["transcript"]["same_as_recipe"]

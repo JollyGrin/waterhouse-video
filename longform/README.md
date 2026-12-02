@@ -278,20 +278,27 @@ bun run recipe check                                         # is everything in 
   isn't public yet, where inserted clips are).
 
 **Times.** Every time in a recipe is **raw**: seconds into the raw recording's picture. A
-change to one part of the edit never moves another part or a reel. **Clean** time is the
+change to one part of the edit never moves another part or a reel. An insert or title card
+is anchored to the start of the keep segment it plays before (`before_raw`), so it stays put
+when a part was moved to the front or a cut took that start away. **Clean** time is the
 clean cut's (the keep segments in order, inserts between: what make-reel's spans use), and
 **edit** time is the finished edit's, clean + `edit_offset_s` (the intro runs alone first;
 3.92 s for Fuse-Drums at 25 fps). Teammates give edit times or words; `recipe suggest`
 turns both into raw time through the edit's timeline (`scripts/recipe/recipe.ts`), never by
 adding an offset, and keeps every edge out of the words (inside a word it moves to the
-nearer end, in a pause at least 0.12 s from the words).
+nearer end, in a pause at least 0.12 s from the words). The timeline is the one people
+watched: after an accepted cut, `edit.json` keeps the last render's timeline in
+`as_rendered` until the recipe is rendered again, and edit times are read against that.
+Words that come up more than once need `--near`; a caption fix is one word for one word.
 
 **The words** come from the raw on each computer: `sesh-recipe decisions` builds the full
 decisions file (into `out/sessions/<id>/`, with the caption words) from the recipe and the
 transcript, transcribing the raw first when this computer has none (`private/transcript.json`
 then keeps it). It places the words exactly as `build_plan` did (`plan.caption_words`), so
 the same transcript gives the same captions; another computer's transcript may differ in a
-word or a timing, and the render says so.
+word or a timing, and the render says so. Finding words doesn't need an inserted clip or a
+custom intro on the computer (`--words-only`); a render does. A plain cut never starts a
+transcription: without the words its edges are moved into pauses when Dean accepts it.
 
 **Writing the recipe** (Dean, after an edit or reel render): `recipe write` takes the edit's
 decisions, finds the raw (the decisions' own path, `--recording`, or by name in the usual
@@ -299,7 +306,11 @@ folders), the transcript next to the edit and every reel definition next to it (
 `reel/` folder) made from it, checks that nothing private would be committed (the guard
 below, with the transcript's words), then writes `sessions/<id>/` and `private/`. It
 refreshes an existing recipe of the same recording, keeping its suggestions, verdicts and
-reels. `--guest-private` keeps the guest's name (the reels' `artist`) in `private/` only.
+reels, but refuses one that would drop changes from accepted suggestions (a re-edit made
+without them: render from the recipe and write from that, or `--replace-accepted`) and one
+from a preview render (decisions rebuilt from a recipe that aren't the recipe).
+`--guest-private` keeps the guest's name (the reels' `artist`) in `private/` only, from then
+on; the id and the raw file's name should then not hold the name either.
 
 **Suggestions and verdicts.** A teammate's branch only ever adds a suggestion file, so no two
 teammates' changes collide. `recipe suggestions` reads them from this checkout and every
@@ -318,9 +329,10 @@ change resets that part's `rendered` stamp.
    rate and frame size;
 2. checks the code against the commit that last rendered each part (sesh-edit's code for the
    edit, the rest for a reel; docs, tests, `sessions/` and the suggestion commands never
-   count). A difference is a warning; `--exact` refuses and names the commit to render from
-   (`git worktree add ../recipe-<sha> <sha>`, `bun install` and `cd longform && uv sync`
-   there);
+   count), and this computer's intro against the one the edit was last rendered with (it's
+   built per computer). A difference is a warning; `--exact` refuses and names the commit to
+   render from (`git worktree add ../recipe-<sha> <sha>`, `bun install` and `cd longform &&
+   uv sync` there). A reel cut from an x4plus upscale needs `--x4plus` (hours: GPU box);
 3. builds the decisions (`sesh-recipe decisions`), then `sesh-edit <raw> --from-decisions`
    renders the edit and its clean cut into `out/sessions/<id>/`;
 4. redoes each upscale a reel's clean cut was (`sesh-upscale`), checks its size against the
@@ -335,11 +347,17 @@ cut and edit (frame count, length and captions; tested on a synthetic recording)
 under `sessions/`: only the files above, only their known fields, no link but a Trello card,
 no path, no quote (three or more words in quote marks), no long text. `recipe write`,
 `suggest` and `check` run the same check with the interview's transcript on that computer,
-and also refuse five words in a row from it.
+and also refuse five words in a row from it. That last check needs the words: on a
+computer without them (a teammate without the raw) and in the test, a quote without quote
+marks can't be told from a teammate's own words, so it's best effort; the agent rules say
+never to quote.
 
-**If the repo goes private,** the split can go: drop `sessions/*/private/` from `.gitignore`
-and its line in `scripts/no-tracked-private.test.ts`, and the transcript and the Dropbox link
-are committed too (no teammate then needs the raw to find words). Nothing else changes.
+**If the repo goes private,** the transcript can be committed too, and then no teammate
+needs the raw to find words: in `.gitignore` un-ignore `sessions/*/private/transcript.json`,
+drop its line in `scripts/no-tracked-private.test.ts` and allow it in `TRACKED_SESSION_FILE`
+(`scripts/recipe/recipe.ts`). The Dropbox link can move into `recording.json` (allow a
+`link` field and Dropbox links there). `private.json` stays per computer either way: it
+holds paths on that computer.
 
 ## Machines & getting videos in (Dropbox → GPU box)
 

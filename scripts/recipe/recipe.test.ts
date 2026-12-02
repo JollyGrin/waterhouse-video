@@ -7,6 +7,8 @@ import { fingerprint, introDigest, recordingProblems, type PinnedRecording, type
 import {
   applyChange,
   cleanRangeToRaw,
+  clock,
+  insertIndex,
   cleanToRaw,
   cutKeeps,
   describe as describeChange,
@@ -27,7 +29,7 @@ import {
   type Session,
 } from "./recipe";
 import { gather } from "./branches";
-import { decide, suggest } from "./suggest";
+import { buildChange, decide, suggest } from "./suggest";
 import { localReelDef } from "./render";
 import { seshExport, writeRecipe } from "./write";
 
@@ -154,6 +156,19 @@ describe("raw, clean and edit time", () => {
     expect(parseRange("12:40-12:52")).toEqual([760, 772]);
     expect(parseRange("0:25.5–0:39")).toEqual([25.5, 39]);
     expect(() => parseRange("12:52-12:40")).toThrow("before the start");
+  });
+});
+
+describe("inserts and moved parts", () => {
+  it("anchors an insert to its own segment, not to a part moved to the front", () => {
+    const keeps: [number, number][] = [[600, 620], [5, 100], [100.5, 200], [200, 600]];
+    expect(insertIndex(keeps, 100.5)).toBe(2);
+    expect(insertIndex([[600, 620], [5, 100], [101, 200], [200, 600]], 100.5)).toBe(2); // its start was cut away
+    expect(insertIndex(keeps, null)).toBe(4);
+  });
+  it("rounds clock times without a 60th second", () => {
+    expect(clock(59.96)).toBe("1:00.0");
+    expect(clock(61.04)).toBe("1:01.0");
   });
 });
 
@@ -393,11 +408,15 @@ describe("suggestions from every branch", () => {
 
     // Dean: everything from every branch, then two accepted and one rejected
     const { found } = gather(s.id, { root: dean });
-    expect(found.map((f) => [f.sug.id, f.where])).toEqual([
-      [cut.sug.id, ["denzo/guest-ideas"]],
-      [fix.sug.id, ["denzo/guest-ideas"]],
-      [swap.sug.id, ["denzo/guest-ideas"]],
-    ]);
+    expect(found.map((f) => [f.sug.id, f.where]).sort()).toEqual(
+      [
+        [cut.sug.id, ["denzo/guest-ideas"]],
+        [fix.sug.id, ["denzo/guest-ideas"]],
+        [swap.sug.id, ["denzo/guest-ideas"]],
+      ].sort(),
+    );
+    expect(new Set([cut.sug.id, fix.sug.id, swap.sug.id]).size).toBe(3);
+    expect(cut.sug.id).toMatch(/^\d{8}-denzo-[0-9a-f]{4}$/);
     decide(s.id, [cut.sug.id, fix.sug.id], "accepted", { root: dean, by: "Dean", fetch: false });
     decide(s.id, [swap.sug.id], "rejected", { root: dean, by: "Dean", why: "keep the ending", fetch: false });
     const after = readSession(s.id, dean);
@@ -405,9 +424,70 @@ describe("suggestions from every branch", () => {
     expect(after.edit.word_fixes).toEqual([{ from: "Marlo", to: "Marlowe", raw: 64 }]);
     expect(after.reels["guest-best"].spans.map((x) => x.raw)).toEqual([[32, 40], [62, 70]]);
     const verdicts = JSON.parse(readFileSync(join(s.dir, "reviewed.json"), "utf8"));
-    expect(Object.values(verdicts).map((v) => (v as { status: string }).status)).toEqual(["accepted", "accepted", "rejected"]);
-    expect(readdirSync(join(s.dir, "suggestions")).sort()).toEqual([`${cut.sug.id}.json`, `${fix.sug.id}.json`, `${swap.sug.id}.json`]);
+    expect(verdicts[cut.sug.id].status).toBe("accepted");
+    expect(verdicts[fix.sug.id].status).toBe("accepted");
+    expect(verdicts[swap.sug.id]).toMatchObject({ status: "rejected", why: "keep the ending" });
+
+    // the edit people watch is still the last render: a teammate's next time is read against that one
+    expect(after.edit.as_rendered?.keep_raw).toEqual([[10, 20], [30, 50], [60, 80]]);
+    sh(dean, "switch", "-q", "-c", "dean/verdicts");
+    mkdirSync(join(dean, "out", "sessions", s.id), { recursive: true });
+    writeFileSync(localDecisions(s.id, dean), JSON.stringify({ caption_words: words }));
+    const later = suggest({ id: s.id, root: dean, by: "Manuel", why: "too long", cut: [34, 36] }); // 34..36 of the watched edit = raw 60..62 (of the recipe as it is now: 41.9..43.9)
+    expect(later.sug.change).toMatchObject({ type: "cut", raw: [[60, 62]] });
+    expect(later.sug.what).toBe("Cut 0:34.0–0:36.0 of the edit (about 2.0 s shorter)");
+    expect(readdirSync(join(s.dir, "suggestions")).sort()).toEqual([cut, fix, swap, later].map((x) => `${x.sug.id}.json`).sort());
     expect(sessionProblems(s.id, dean)).toEqual([]);
     expect(() => decide(s.id, [cut.sug.id], "accepted", { root: dean, fetch: false })).toThrow("accepted already");
+  });
+});
+
+describe("refreshing a recipe", () => {
+  it("keeps a private guest name private, and won't drop accepted changes or commit a preview", () => {
+    const root = join(TMP, "repo-refresh");
+    const ep = episode(join(TMP, "sesh-out-refresh"));
+    const first = writeRecipe({ decisions: ep.dec, root, probe: () => INFO, guestPrivate: true, exportEdit: () => edit() });
+    expect(first.session.reels["guest-best"].artist).toBeUndefined();
+    // a later refresh without the flag: still private
+    const again = writeRecipe({ decisions: ep.dec, root, probe: () => INFO, exportEdit: () => edit() });
+    expect(again.session.reels["guest-best"].artist).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(again.dir, "private", "private.json"), "utf8")).artist).toBe("GUEST");
+
+    // Dean accepted a cut; a plain re-edit on the GPU box doesn't have it
+    writeFileSync(join(again.dir, "reviewed.json"), JSON.stringify({ "20261202-denzo-ab12": { status: "accepted", by: "Dean", on: "2026-12-02" } }));
+    const cut = applyChange(readSession(again.id, root), { type: "cut", raw: [[40, 45]], snapped: true });
+    writeFileSync(join(again.dir, "edit.json"), JSON.stringify(cut.edit));
+    expect(() => writeRecipe({ decisions: ep.dec, root, probe: () => INFO, exportEdit: () => edit() })).toThrow("Dean accepted");
+    writeRecipe({ decisions: ep.dec, root, probe: () => INFO, exportEdit: () => edit(), replace: true });
+    expect(readSession(again.id, root).edit.keep_raw).toEqual(edit().keep_raw);
+
+    // decisions rebuilt from a recipe (a render) that differ from the recipe: a preview
+    const d = JSON.parse(readFileSync(ep.dec, "utf8"));
+    writeFileSync(ep.dec, JSON.stringify({ ...d, recipe: { word_fixes: [] } }));
+    expect(() => writeRecipe({ decisions: ep.dec, root, probe: () => INFO, exportEdit: () => cut.edit })).toThrow("preview");
+  });
+});
+
+describe("working out a change", () => {
+  const words: RawWord[] = [
+    { word: "the", start: 31, end: 31.2 },
+    { word: "studio", start: 31.3, end: 31.8 },
+    { word: "was", start: 32, end: 32.2 },
+    { word: "the", start: 62, end: 62.2 },
+    { word: "studio", start: 62.3, end: 62.8 },
+    { word: "Marlo", start: 63, end: 63.4 },
+  ];
+  const s = session(edit(), [reel([[32, 40], [62, 70]])]);
+
+  it("asks which one when the words come up more than once", () => {
+    expect(() => buildChange(s, { id: s.id, why: "x", reel: "guest-best", replace: 1, phrase: "the studio" }, words)).toThrow("come up 2 times in the edit (at 0:15.0, 0:36.0)");
+    expect(buildChange(s, { id: s.id, why: "x", reel: "guest-best", replace: 1, phrase: "the studio", near: 36 }, words)).toMatchObject({ raw: [61.88, 62.9] });
+  });
+
+  it("fixes one word for one word, and only one that's in the captions", () => {
+    expect(() => buildChange(s, { id: s.id, why: "x", fix: "Water house=Waterhouse" }, words)).toThrow("one word for one word");
+    expect(() => buildChange(s, { id: s.id, why: "x", fix: "Waterhose=Waterhouse" }, words)).toThrow('no "Waterhose"');
+    expect(buildChange(s, { id: s.id, why: "x", fix: "marlo=Marlowe" }, words)).toEqual({ type: "word", from: "marlo", to: "Marlowe" });
+    expect(buildChange(s, { id: s.id, why: "x", fix: "Waterhose=Waterhouse" }, null)).toEqual({ type: "word", from: "Waterhose", to: "Waterhouse" });
   });
 });

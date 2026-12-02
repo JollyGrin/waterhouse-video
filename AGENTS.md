@@ -160,7 +160,7 @@ graphics in sesh-edit.
 | Instagram reel (9:16) from an interview ("the best 30 seconds of the <guest> interview") | Remotion `SessionReel` | Write `<name>.reel.json` **next to the episode's outputs** (never in the repo), then `bun run reel <that file>`. Needs the episode's clean cut + decisions; see [Reels](#reels-from-an-edited-interview). Then write the interview's recipe (`bun run recipe write`: hard rule 7). An interview that has a recipe already: its reels change by suggestion and render with `bun run recipe render <id>` | `<slug>.reel.mp4` next to the definition |
 | A change to an interview ("cut the bit at 12:40", "use the part about his first studio in the reel instead", "the caption says Waterhose") | `bun run recipe suggest` | Follow [Suggesting a change to an interview](#suggesting-a-change-to-an-interview): find the interview, turn what they said into a suggestion, save and back up, offer to send it to Dean | a new file in `sessions/<id>/suggestions/` |
 | Dean: "what has the team suggested for <guest>?", "pick up the <guest> interview" | `bun run recipe suggestions` / `accept` / `reject` / `render` | [Picking up an interview (Dean)](#picking-up-an-interview-dean) | the recipe changed; `out/sessions/<id>/<id>.edited.mp4` and `<slug>.reel.mp4` |
-| Write or refresh an interview's recipe after Dean's edit or reel render | `bun run recipe write` | `bun run recipe write <name>.decisions.json --id <yyyy-mm-dd-guest> [--trello <card link>] [--link <Dropbox link of the raw>]` (reels next to it, or in its `reel/` folder, come along; `--guest-private` if the guest's name isn't public yet). It refuses anything private. Then save, back up and offer to send it to Dean (rules 2, 3) | `sessions/<id>/` (+ `private/`, gitignored) |
+| Write or refresh an interview's recipe after Dean's edit or reel render | `bun run recipe write` | `bun run recipe write <name>.decisions.json --id <yyyy-mm-dd-guest> [--trello <card link>] [--link <Dropbox link of the raw>]` (reels next to it, or in its `reel/` folder, come along). Guest's name not public yet: `--guest-private`, an id with the date only, and a raw file name without the name. It refuses anything private, and a refresh that would drop accepted suggestions (render from the recipe and write from that; `--replace-accepted` only if Dean says so). Then save, back up and offer to send it to Dean (rules 2, 3) | `sessions/<id>/` (+ `private/`, gitignored) |
 | Render an interview from its recipe ("render the Marlowe interview", "render it with Denzo's suggestion") | `bun run recipe render` | `bun run recipe render <id> [--recording <raw>] [--only edit|<reel>] [--with <suggestion>]`: checks the raw (fingerprint, size, length, fps, frame size), the code (`--exact` insists on the version that last rendered it), then the edit, upscales and reels. `--cut-only` stops each reel before Remotion. x4plus upscales and real full renders on the GPU box. Reference: `longform/README.md`, "An interview's recipe" | `out/sessions/<id>/` |
 | Which interview is this raw file? | `bun run recipe which` | `bun run recipe which <file>` (by fingerprint); `bun run recipe list` lists every interview | a line |
 | The reel's end bumper ("full interview on YouTube") | Remotion `ReelOutro-YouTube` | `bunx remotion render ReelOutro-YouTube out/reel-outro.mp4 --props '{"artist":"Name"}'`; `src/reel/outro/YouTubeOutro.tsx` exports `YouTubeOutro` and `YOUTUBE_OUTRO_FRAMES` for the reel pipeline. README "ReelOutro-YouTube" | `out/reel-outro.mp4` |
@@ -200,32 +200,39 @@ to Dean for review".
    24 November?"*), never by id.
 2. **Work out exactly what they mean.** Times they give are **edit
    times** (the finished edit they watched, intro included): pass them
-   as they are (`12:40-12:52`); the command does the conversion. For
+   as they are (`12:40-12:52`); the command does the conversion,
+   against the edit as last rendered (what they watched), even if Dean
+   accepted cuts since. A plain cut needs nothing else. For
    *"the bit where he says..."* or *"the part about..."*, you need the
    interview's words, which come from the raw recording:
    `bun run recipe words <id> --print` (the first time on a computer it
    transcribes the raw: tell them it takes a few minutes; it asks for
    the raw if it can't find it in Downloads or `~/Movies/waterhouse/in`,
    then `--recording <file>`). Read the lines yourself to find the part
-   (start and end words). The words are private: never put them in a
-   suggestion, a commit, a PR or a message.
+   (start and end words). If those words come up more than once, the
+   command says where (edit times): pick the one they mean with `--near
+   <edit time>`. The words are private: never put them in a suggestion,
+   a commit, a PR or a message.
    **No raw on their computer?** Ask once whether they can download it
    (from the Trello card). If not: a cut by edit time still works (its
    edges are fixed on Dean's computer), and anything else becomes a
    `--note` in your own words with the rough time.
 3. **Make the suggestion**, one per thing they asked for. `--why` is
    their reason in your own words (*"it drags"*; *"no reason given"* if
-   they gave none). Never quote the interview in `--why` or `--note`; the
-   command refuses quotes and the interview's words anyway.
+   they gave none). Never quote the interview in `--why` or `--note`, not
+   even without quote marks: the command refuses quote marks, and five of
+   the interview's words in a row when its words are on the computer, but
+   without the raw it can't check the words, and the push makes it public.
    - a cut: `bun run recipe suggest <id> --cut 12:40-12:52 --why "..."`
    - a reel clip: `bun run recipe suggest <id> --reel <slug> --replace <clip> --phrase "<first words>" --until "<last words>" --why "..."`
      (or `--edit 14:20-14:45` for a time range; `--add` instead of
      `--replace <clip>` adds one, `--remove <clip>` takes one out; clips
      are numbered from 1 in the order they play: `bun run recipe list`
-     and the reel's file say which is which. "Instead" with no clip named:
+     shows each reel's clips in edit time. "Instead" with no clip named:
      ask which part of the reel it replaces, in plain words)
    - a caption: `bun run recipe suggest <id> --fix Waterhose=Waterhouse --why "..."`
-     (every occurrence; `--at 12:40` for only the one there)
+     (one word for one word; every occurrence, or `--at 12:40` for only
+     the one there. Two words wrong: two fixes)
    - anything else (sound, colour, a title card): `--note "<what, in your own words>"`
 
    Tell them in one line what it does, from the command's output: *"Saved
@@ -240,7 +247,8 @@ to Dean for review".
 5. **A preview** only if they ask (*"can I see it?"*), and only with the
    raw: `bun run recipe render <id> --with <suggestion id>` (`--only
    edit` or `--only <reel>` for one part). It renders on their computer
-   and changes nothing in the recipe.
+   and changes nothing in the recipe. A reel cut from an x4plus upscale
+   can't be previewed on a laptop (hours): offer `--only edit`.
 
 Never edit the recipe files by hand, accept or reject suggestions, or
 upload anything for a teammate.
@@ -261,8 +269,10 @@ the <guest> interview"*:
    applied any more (the bit was cut already, someone else changed that
    clip), it says so and changes nothing: tell him.
 3. `bun run recipe render <id>` (his copy of the raw: `--recording` if it
-   isn't found). It checks the raw is the right file, renders the edit
-   and the reels, and says where. Then stop: uploading to YouTube or
+   isn't found). It checks the raw is the right file and the intro, renders
+   the edit and the reels, and says where; a reel from an x4plus upscale
+   needs the GPU box and `--x4plus`. Save the recipe afterwards: a render
+   of the recipe as it is records which code made it. Then stop: uploading to YouTube or
    Instagram is Dean's.
 4. Save and back up the changed recipe on his branch and open the pull
    request (rules 2, 3); he merges it himself. The teammates' pull

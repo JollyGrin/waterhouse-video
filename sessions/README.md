@@ -21,7 +21,7 @@ it; the files say so in `_times`.
 
 Nothing here may quote the interview, link to Dropbox or name a path on
 someone's computer: `bun run recipe check`, and `bun run test` checks every
-tracked file here. If the repo ever goes private, `private/` can be committed
-too: see [longform/README.md, "An interview's recipe"](../longform/README.md#an-interviews-recipe-sessions).
+tracked file here. If the repo ever goes private, the transcript can be
+committed too: see [longform/README.md, "An interview's recipe"](../longform/README.md#an-interviews-recipe-sessions).
 
 Teammates: just tell Claude what you'd change ([GETTING-STARTED.md, section 7](../GETTING-STARTED.md#7-suggesting-a-change-to-an-interview)).

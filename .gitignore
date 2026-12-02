@@ -69,8 +69,8 @@ batch*.lock
 
 # An interview's recipe (#64) is committed: sessions/<id>/. What's private about it stays on
 # each computer, in sessions/<id>/private/: the transcript, the Dropbox link, where the raw
-# recording is, a guest's name that isn't public yet. If the repo ever goes private, drop this
-# line (and the private/ rule in scripts/no-tracked-private.test.ts) to commit them too.
+# recording is, a guest's name that isn't public yet. If the repo ever goes private, the
+# transcript can be committed: longform/README.md, "An interview's recipe", says how.
 sessions/*/private/
 # Renders and full decisions from a recipe go to out/sessions/<id>/ (out/ is ignored above).
 # Which code rendered a reel (make-reel's sidecar):
