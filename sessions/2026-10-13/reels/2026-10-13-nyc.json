@@ -1,0 +1,68 @@
+{
+ "_about": "One reel of a Waterhouse Sessions interview, without its words (the repo is public). Spans are raw times; the render turns them into the clean cut's. Rendered with: bun run recipe render <id>.",
+ "_times": "raw = seconds into the raw recording's picture (every *_raw, spans' raw); clean = seconds into the clean cut; edit = clean + the edit's edit_offset_s (the finished edit: cold open, if any, and intro first)",
+ "format": 1,
+ "slug": "2026-10-13-nyc",
+ "title": "Lower East Side, 1977",
+ "episodeLabel": "WATERHOUSE SESSIONS",
+ "cta": "FULL INTERVIEW ON YOUTUBE",
+ "intro": "fuse-drums",
+ "outro": "youtube",
+ "clean": {
+  "width": 1920,
+  "height": 1080,
+  "method": "none"
+ },
+ "shots": {
+  "guestA": {
+   "x": 728,
+   "y": 190,
+   "width": 405,
+   "height": 720
+  },
+  "guestB": {
+   "x": 768,
+   "y": 215,
+   "width": 324,
+   "height": 576
+  }
+ },
+ "spans": [
+  {
+   "raw": [
+    351.165,
+    361.859
+   ],
+   "shot": "guestA"
+  },
+  {
+   "raw": [
+    369.009,
+    373.459
+   ],
+   "shot": "guestB"
+  },
+  {
+   "raw": [
+    375.959,
+    380.909
+   ],
+   "shot": "guestA"
+  },
+  {
+   "raw": [
+    380.909,
+    386.569
+   ],
+   "shot": "guestB"
+  }
+ ],
+ "wordFixes": [
+  {
+   "raw": 358.205,
+   "match": "Oh",
+   "drop": true
+  }
+ ],
+ "rendered": null
+}
