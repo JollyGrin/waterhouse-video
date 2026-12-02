@@ -9,7 +9,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sesh_edit import batch, cli, coldopen
+from sesh_edit import batch, cli, coldopen, recipe
+from sesh_edit.plan import caption_words
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 
@@ -274,3 +275,58 @@ def test_one_highlight_with_intro(src, intro_file, tmp_path):
         assert b - a == pytest.approx(78 / FPS, abs=0.0015)
     assert co_dec["render"]["cold_open"]["highlights"][0]["chapter"] == coldopen.fmt_clock(78 / FPS + 0.5 + 2.0)
     assert "Intro" in coldopen.chapter_note(c, co_dec["intro"], FPS)
+
+
+# ------------------------------------------------------------------ recipes (sessions/<id>/edit.json)
+
+def recipe_case(src: Path):
+    """Decisions whose captions come from a transcript, the way a recipe rebuilds them, with a cold open."""
+    off = 0.2
+    dec = decisions(src, av_off=off)
+    dec["params"]["fillers"] = ["um", "uh"]
+    transcript = words(0.0)  # audio time = input time
+    dec["caption_words"] = caption_words(words(off), 0.0 - off, ["um", "uh"])
+    hs = [{"start": 3.7, "end": 7.6, "topic": "the good part"},
+          {"start": 8.2, "end": 10.7, "topic": "next thing", "chapter": 7.2}]
+    dec["cold_open"] = coldopen.plan(dec, hs, FPS)
+    rec = {"name": "src.mp4", "width": W, "height": H, "fps": FPS, "duration": 12.0}
+    return dec, transcript, rec
+
+
+def test_recipe_round_trip_gives_the_same_cold_open(src):
+    dec, transcript, rec = recipe_case(src)
+    r = json.loads(json.dumps(recipe.to_recipe(dec, transcript)))
+    text = json.dumps(r)
+    for w in ("fucking", "nobody", "story"):  # no interview words in the public recipe
+        assert w not in text
+    co = r["cold_open"]["highlights"]
+    assert co[0] == {"raw": [3.5, 7.4], "topic": "THE GOOD PART", "bleeps": ["f***ing"]}
+    assert co[1] == {"raw": [8.0, 10.5], "topic": "NEXT THING", "chapter_raw": 7.0, "bleeps": []}
+    # edit time = clean time + cold open + intro offset (none here): suggestions' times stay right
+    assert r["edit_offset_s"] == pytest.approx(dec["cold_open"]["frames"] / FPS)
+    back = recipe.from_recipe(r, rec, transcript)
+    assert back["cold_open"] == dec["cold_open"]
+    assert back["recipe"]["notes"] == []
+
+
+def test_recipe_keeps_hand_edited_captions(src):
+    dec, transcript, rec = recipe_case(src)
+    dec["cold_open"]["highlights"][1]["phrases"][0]["text"] = "corrected by hand"
+    r = json.loads(json.dumps(recipe.to_recipe(dec, transcript)))
+    assert "phrases" not in r["cold_open"]["highlights"][0]
+    assert r["cold_open"]["highlights"][1]["phrases"] == dec["cold_open"]["highlights"][1]["phrases"]
+    assert recipe.from_recipe(r, rec, transcript)["cold_open"] == dec["cold_open"]
+
+
+def test_recipe_notices_another_transcript_bleeping_differently(src):
+    dec, transcript, rec = recipe_case(src)
+    r = recipe.to_recipe(dec, transcript)
+    other = [dict(w, word="great") if coldopen.is_swear(w["word"]) else w for w in transcript]
+    back = recipe.from_recipe(r, rec, other)
+    assert "bleeps" in back["recipe"]["notes"][0]
+
+
+def test_recipe_without_cold_open_is_unchanged(src):
+    dec, transcript, _ = recipe_case(src)
+    del dec["cold_open"]
+    assert "cold_open" not in recipe.to_recipe(dec, transcript)

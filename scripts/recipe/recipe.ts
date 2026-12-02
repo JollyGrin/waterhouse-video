@@ -15,7 +15,7 @@
  *   raw   = seconds into the raw recording's picture: what the recipe stores, so a change to
  *           one part of the edit never moves another part or a reel;
  *   clean = seconds into the clean cut (the keep segments played in order, inserts between);
- *   edit  = seconds into the finished edit = clean + edit_offset_s (the intro runs alone first).
+ *   edit  = seconds into the finished edit = clean + edit_offset_s (cold open, if any, and intro first).
  * Teammates give edit times (they watch the edit) or words ("the bit where he says..."); this
  * file turns both into raw times. Never by adding an offset: through the edit's timeline.
  */
@@ -31,7 +31,7 @@ import type { CleanSpec, PinnedRecording } from "./pin";
 export const FORMAT = 1;
 export const TIMES =
   "raw = seconds into the raw recording's picture (every *_raw, spans' raw); clean = seconds into the clean cut; " +
-  "edit = clean + the edit's edit_offset_s (the finished edit, intro first)";
+  "edit = clean + the edit's edit_offset_s (the finished edit: cold open, if any, and intro first)";
 
 /* ---------- the files ---------- */
 
@@ -82,6 +82,21 @@ export type EditRecipe = {
    * render: that's the edit people watch, so their edit times are read against it.
    */
   as_rendered?: Timeline;
+  /** The "coming up" cold open (#66): highlights in raw time; absent without one. */
+  cold_open?: { highlights: ColdOpenHighlight[] };
+};
+
+export type ColdOpenPhrase = { t: number; text: string };
+export type ColdOpenHighlight = {
+  raw: [number, number];
+  /** Omitted while it's kept private (it named the guest): in private/private.json then. */
+  topic?: string;
+  /** Where the topic's chapter starts, if given by hand (else the highlight's own start). */
+  chapter_raw?: number;
+  /** The censored words it bleeps (f***ing, ...), to notice a transcript that bleeps differently. */
+  bleeps: string[];
+  /** Caption text corrected by hand; otherwise it comes from the transcript. */
+  phrases?: ColdOpenPhrase[];
 };
 
 export type Timeline = Pick<EditRecipe, "keep_raw" | "inserts" | "edit_offset_s">;
@@ -155,6 +170,9 @@ export type PrivateInfo = {
   artist?: string;
   /** Inserted clips and a custom intro: file name -> where it is on this computer. */
   files?: Record<string, string>;
+  /** Cold open parts that can't be public, by highlight number (1, 2): a topic naming a private
+   * guest, caption text corrected by hand that quotes the interview. */
+  cold_open?: Record<string, { topic?: string; phrases?: ColdOpenPhrase[] }>;
 };
 
 export const SESSION_ID = /^[a-z0-9][a-z0-9-]{2,60}$/;
@@ -657,6 +675,21 @@ const EDIT = obj({
   transcript: req(nul(obj({ words: req(num), sha256: req(sha(64)) }))),
   rendered: req(nul(obj({ code: req(nul(code)), intro_digest: req(nul(sha(64))) }))),
   as_rendered: opt(obj({ keep_raw: req(arr(pair)), inserts: req(arr(INSERT)), edit_offset_s: req(num) })),
+  cold_open: opt(
+    obj({
+      highlights: req(
+        arr(
+          obj({
+            raw: req(pair),
+            topic: opt(str(80)),
+            chapter_raw: opt(num),
+            bleeps: req(arr(str(40, /^\S+$/))),
+            phrases: opt(arr(obj({ t: req(num), text: req(str(80)) }))),
+          }),
+        ),
+      ),
+    }),
+  ),
 });
 
 const REEL = obj({

@@ -37,12 +37,15 @@ import {
   SESSION_ID,
   SLUG,
   fileProblems,
+  quotesTranscript,
+  textProblems,
   timeline,
   TIMES,
   transcriptFile,
   writePrivate,
   writeSession,
   type EditRecipe,
+  type PrivateInfo,
   type ReelRecipe,
   type Session,
 } from "./recipe";
@@ -100,6 +103,32 @@ function sameEdit(a: EditRecipe, b: EditRecipe): boolean {
       e.intro?.file ?? null,
     ]);
   return pick(a) === pick(b);
+}
+
+/**
+ * Takes out of the edit recipe (in place) the cold open's parts that can't be public: a topic
+ * naming the guest while their name is private, and hand-corrected caption text that would quote
+ * the interview (or fail the public checks). Returns them by highlight number, for private.json.
+ */
+export function privateColdOpen(edit: EditRecipe, privateGuest: string | undefined, transcript: string[]) {
+  const out: NonNullable<PrivateInfo["cold_open"]> = {};
+  const names = (privateGuest ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
+  (edit.cold_open?.highlights ?? []).forEach((h, i) => {
+    const k = String(i + 1);
+    const t = (h.topic ?? "").toLowerCase();
+    if (h.topic && names.some((n) => new RegExp(`(^|[^\\p{L}])${n}($|[^\\p{L}])`, "u").test(t))) {
+      out[k] = { ...out[k], topic: h.topic };
+      delete h.topic;
+    }
+    if (h.phrases) {
+      const text = h.phrases.map((p) => p.text).join(" ");
+      if (h.phrases.some((p) => textProblems(p.text, "", 80).length) || quotesTranscript(text, transcript)) {
+        out[k] = { ...out[k], phrases: h.phrases };
+        delete h.phrases;
+      }
+    }
+  });
+  return out;
 }
 
 /** A session id from an episode name: lowercase letters, digits and dashes. */
@@ -249,6 +278,17 @@ export function writeRecipe(opts: WriteOptions): { id: string; dir: string; note
   }
   if (guestPrivate) for (const r of Object.values(reels)) if (r.artist) (priv.artist = r.artist), delete r.artist;
 
+  /* ---------- the cold open: what can't be public goes in private/ ---------- */
+
+  const tsrc = (dec.transcript?.path && existsSync(dec.transcript.path) ? dec.transcript.path : null) ?? null;
+  const words: string[] = tsrc ? JSON.parse(readFileSync(tsrc, "utf8")).words.map((w: { word: string }) => w.word) : [];
+  const moved = privateColdOpen(edit, guestPrivate ? priv.artist : undefined, words);
+  if (Object.keys(moved).length) priv.cold_open = moved;
+  else delete priv.cold_open;
+  for (const [k, m] of Object.entries(moved))
+    notes.push(`cold open highlight ${k}: its ${[m.topic && "topic", m.phrases && "corrected captions"].filter(Boolean).join(" and ")} ` +
+      `stay on this computer (private/): ${m.topic ? "it names the guest" : "they quote the interview"}`);
+
   /* ---------- never lose what Dean accepted, never commit a preview ---------- */
 
   if (old && !opts.replace) {
@@ -271,8 +311,6 @@ export function writeRecipe(opts: WriteOptions): { id: string; dir: string; note
 
   /* ---------- check it all before writing anything ---------- */
 
-  const tsrc = (dec.transcript?.path && existsSync(dec.transcript.path) ? dec.transcript.path : null) ?? null;
-  const words: string[] = tsrc ? JSON.parse(readFileSync(tsrc, "utf8")).words.map((w: { word: string }) => w.word) : [];
   const session: Session = { id, dir: sessionDir(id, root), recording, edit, reels };
   const files: [string, unknown][] = [
     [`sessions/${id}/recording.json`, recording],

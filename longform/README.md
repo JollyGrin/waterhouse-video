@@ -140,9 +140,18 @@ interview, then the Fuse intro, then the interview as usual. One flag per highli
 
 ```
 uv run sesh-edit in.mp4 -o out/session.edited.mp4 \
-  --highlight 12:04.2-12:12.6 "First studio in the 90s" \
-  --highlight 31:40.0-31:48.5 "Leaving the band" --highlight-chapter 31:02
+  --highlight 12:04.2-12:12.6 "First studio in the 90s" --highlight-chapter 11:30 \
+  --highlight 31:40.0-31:48.5 "Leaving the band"        --highlight-chapter 31:02
 ```
+
+The time on each tag is a moment in the final video. **Without `--highlight-chapter`, it is the
+highlight's own moment** (where those words play in the finished edit), which matches a YouTube
+chapter only if a chapter starts right there. To make the tag match the chapter, give the
+chapter's start for that highlight: `--highlight-chapter` is **per highlight**, placed right after
+the `--highlight` it belongs to (one each at most, any you leave out use the highlight's own
+start). It takes input time like the highlight. In the example, the first tag shows where the
+11:30 topic starts in the final video and the second where the 31:02 one does, each shifted by
+the cold open and the intro, so they read the same as the chapter list you paste into YouTube.
 
 - **Times are input-file times**, like `--cut`. sesh-edit maps them through the edit's keep
   segments (and the A/V offset), never by adding a guessed offset. A highlight must start and end
@@ -158,10 +167,9 @@ uv run sesh-edit in.mp4 -o out/session.edited.mp4 \
 - **Tag** (top left, monochrome, monospace bold, black at 60 % with white text): a small
   `COMING UP` chip, under it a 1100×78 bar with the topic in caps and, right-aligned, the topic's
   **chapter time in the final video**, and a thin white rule under the bar.
-- **Chapter time:** sesh-edit works it out. `--highlight-chapter START` (input time, right after
-  its `--highlight`) is where that topic's chapter starts; without it, the highlight's own start.
-  The tag shows that point's edit time + the cold open + the intro offset. A chapter point that
-  falls in a cut moves to where the edit picks up again.
+- **Chapter time:** sesh-edit works it out (above). The tag shows the chapter point's edit time +
+  the cold open + the intro offset. A chapter point that falls in a cut moves to where the edit
+  picks up again.
 - **Captions:** the highlight's own words, phrase by phrase (from the transcript's word times;
   a new phrase at a sentence end from 2 words, at a comma from 3, after a pause, or at 7 words),
   bold white sans with a black border, centred, top at y 880 (1080p).
@@ -198,6 +206,13 @@ What it changes:
 - The run ends with the cold open's length and a chapter note for the YouTube description, e.g.
   `chapters: add 16.92 s; first chapters 00:00 Coming up / 00:16 Intro`: every chapter time taken
   from the edit without a cold open moves by that much.
+- **Interview recipes** (`sessions/<id>/edit.json`, see "An interview's recipe") carry the cold
+  open: `bun run recipe write` keeps each highlight in raw time with its topic, a hand-given chapter
+  point and the censored words it bleeps; `bun run recipe render` plans it again from the
+  transcript, so the render has the same cold open. Caption text corrected by hand is kept too,
+  in the recipe, or in `private/` when it would quote the interview (a topic naming a guest whose
+  name is private also goes there). The recipe's `edit_offset_s` includes the cold open, so the
+  edit times teammates quote in suggestions still land on the right moment.
 - In `sesh-batch`, a job's `"highlights": [{"range": "12:04.2-12:12.6", "topic": "...", "chapter": "11:30"}]`
   does the same.
 
@@ -334,8 +349,9 @@ bun run recipe check                                         # is everything in 
 - `edit.json`: `sesh-recipe export` of the edit's decisions (`sesh_edit/recipe.py`): the keep
   segments, the A/V offset, the take start, inserts and title cards, the intro, the mix,
   caption fixes, the caption style, a fingerprint of the transcript the captions were made
-  from, and the commit and intro that last rendered it. No caption words, no review list, no
-  pre-take text, no cut contexts, no paths;
+  from, the commit and intro that last rendered it, and the cold open if there is one (its
+  highlights in raw time, topics, hand-given chapter points, censored bleep words; see "Cold
+  open"). No caption words, no review list, no pre-take text, no cut contexts, no paths;
 - `reels/<slug>.json`: a reel's definition (make-reel's, see above) with its spans and word
   fixes in raw time, and the clean cut its crops are measured in (sesh-edit's own, or an
   upscale: method and size);
