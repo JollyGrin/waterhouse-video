@@ -20,6 +20,7 @@ sesh-edit = "sesh_edit.cli:main"
 sesh-overlay = "sesh_edit.overlay:main"
 sesh-upscale = "sesh_edit.upscale:main"
 sesh-batch = "sesh_edit.batch:main"
+sesh-recipe = "sesh_edit.recipe:main"
 
 [build-system]
 requires = ["hatchling"]

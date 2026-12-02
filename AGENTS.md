@@ -71,24 +71,26 @@ even if the user asks you to skip them:
    committed, as long as they're small and ours (see [Media a template
    needs](#media-a-template-needs)). Never commit: footage, artists' photos,
    music we don't own, or renders; transcripts, captions (`.srt`),
-   `.decisions.json` files or `*.work/` folders from interviews; Dropbox
-   links or `sesh-batch` manifests and their `.status.json`; share
-   bundles (`*.share/`), `job.json` and `share.local.json`; tokens,
-   `.env` files or anything that looks like a password.
+   `.decisions.json` files or `*.work/` folders from interviews; an
+   interview's `sessions/<id>/private/` folder; Dropbox links or
+   `sesh-batch` manifests and their `.status.json`; old share bundles
+   (`*.share/`, `job.json`, `share.local.json`); tokens, `.env` files or
+   anything that looks like a password. An interview's **recipe**
+   (`sessions/<id>/`, the rest of that folder) **is** committed: `bun run
+   recipe check` says it's fine to be public.
    Details under [Conventions](#conventions).
 6. **Bun at the root, uv in `longform/`.** Never npm/npx/yarn/pnpm, never
    pip.
-7. **Every reel or edit is bundled; ask once to share it.** After a reel
-   (`bun run reel`) or an edit (sesh-edit, not `--review`) renders, it
-   prints one line: `Bundled for sharing (nothing sent yet): <name>.share`
-   or `Not bundled for sharing: <why>`. Tell the user in one line that
-   it's bundled, then ask: *"Share it with Dean? (bundled already, nothing
-   is sent until you say yes)"*. On yes, `bun run share --publish
-   <name>.share` (or the reel's `.reel.json`) and tell them the folder name
-   to mention on WhatsApp. If it says the code isn't saved or pushed, do
-   rule 2 first, then `bun run share <its .reel.json or .decisions.json>
-   --local`. Don't ask again for the same render, and never publish
-   without a yes. Dean's own renders: no need to ask.
+7. **Interviews change through their recipe, never through Dropbox.**
+   The only thing that goes to Dropbox is the raw recording, uploaded by
+   hand. An interview's edit and reels are rendered from its recipe in
+   `sessions/<id>/` and that same raw on each computer. A teammate's change
+   is a **suggestion** that Dean accepts or rejects: follow [Suggesting a
+   change to an interview](#suggesting-a-change-to-an-interview). Never
+   edit `sessions/<id>/edit.json` or `reels/` by hand, and never accept or
+   reject a suggestion unless Dean asks you to. After Dean's own edit or
+   reel render, write or refresh its recipe (`bun run recipe write`), then
+   rules 2 and 3 as usual.
 
 ## Talking to the team
 
@@ -124,6 +126,10 @@ tool you're about to use:
   `cd longform && uv sync`), and the intro is built
   (`longform/src/sesh_edit/assets/intro/fuse-16x9.webm`; else
   `bun run render:intro`).
+- **Suggestions** (`bun run recipe`): nothing up front. Finding words
+  ("the bit where...") needs the sesh-edit setup above and the raw
+  recording; its first transcription downloads ~3.5 GB of models and
+  takes a few minutes: say so before you start it.
 - **Saving online:** `gh auth status` succeeds. If not, ask them to run
   `gh auth login` in their Terminal (it opens a browser); that's the one
   command you can't do for them.
@@ -151,12 +157,14 @@ graphics in sesh-edit.
 | Session poster / cover | Remotion `SessionPoster` / `SessionPosterType` | `bun run poster --name "Name" --date D.M.YYYY [--photo path-or-url] [--session N]`. No photo = type-only cover. A poster with a photo needs macOS 14+ (cut-out and face detection via Vision, README "macOS-only steps"); the type-only cover renders anywhere. All covers: `bun run covers`. On a fresh clone run `mkdir -p posters` first, or it renders the PNG and then fails saving `posters/state.json` | `out/posters/session-<nr>-<slug>.png` |
 | Idents / Sessions intro (**Fuse is the Sessions intro**, sesh-edit uses its Fuse-Drums cut; FuseLines-Ink/-Wave/-Draft are alternatives) | Remotion `IdentFuse` / `IdentFuse-16x9` etc. in `src/ident/` (Studio: Idents › Sessions-intro) | `bun run render:ident Fuse-16x9` (one comp), `--intro` (Fuse + FuseLines, both cuts), `--only preview,prores,webm`. `render:ident <Id>` for any of the other 24 idents (list: README "Idents"), `--all` for every one. Full renders on the GPU box. To rebuild sesh-edit's intro (Fuse-Drums): `bun run render:intro` (needs ffmpeg on PATH) | `out/ident/Ident<Id>-preview.mp4`, `.mov` (ProRes 4444 alpha, editing), `.webm` (VP9 alpha, OBS) |
 | Stinger for OBS (transition into a scene) | Remotion `SessionBumper` | List the 8 ideas (door, corner, lamp, paper, neon, vhs, fader, flap) and offer contact sheets: `bun run render:bumper --idea <idea> --strip` also writes `out/Bumper-<idea>-frames.png` (every 10th frame). Then `bun run render:bumper --idea <idea>`. OBS settings and transition points: README "SessionBumper" | `out/Bumper-<idea>.webm` (alpha) |
-| Instagram reel (9:16) from an interview ("the best 30 seconds of the <guest> interview") | Remotion `SessionReel` | Write `<name>.reel.json` **next to the episode's outputs** (never in the repo), then `bun run reel <that file>` (it bundles the episode for sharing afterwards: hard rule 7). Needs the episode's clean cut + decisions; see [Reels](#reels-from-an-edited-interview) | `<slug>.reel.mp4` next to the definition |
-| Share an episode with a teammate ("share this reel with Dean", "send Denzo this edit", "yes, share it") | `bun run share --publish` | Every reel and edit render already wrote the episode's **local bundle** next to its outputs (`<name>.share/`: the edit plus every reel of that episode; hard rule 7). Publish it: `bun run share --publish <name>.share` (or `<name>.reel.json` / `<name>.decisions.json`: it bundles first). It goes to `bundles` in `share.local.json` (repo root, gitignored, one per computer: `{"bundles": "<Dropbox>/Waterhouse/shares", "recordings": ["<where raw files live>"], "rebuilds": "<a big folder outside Dropbox>"}`; no file yet? ask the user once where the shared Dropbox folder is and write it), as `<bundles>/<name>/`, replacing safely and keeping reels that are only there (a teammate's); if it says the shared copy is incomplete or someone else is sharing it, wait a minute and try again. Refuses unsaved or unpushed code: save and back up first. Add `--link <Dropbox link to the raw recording>` when the user has it. No auto-bundle (it printed why)? `bun run share <reel or decisions .json> --local`, or straight to the shared folder without `--local`. A reel cut from an upscale must be named `<name>.clean.x4plus1080p.mp4` / `.lanczos1080p.mp4` (the rerender redoes it). Bundles hold names, quotes and links: never in the repo. `longform/README.md`, "Sharing a reel or an edit" | `<bundles>/<name>/` with `job.json`, `README.txt`, `reels/` |
-| Render what a teammate shared ("render what Denzo shared", "render the reel in this folder") | `bun run rerender` | Ask for (or find) their copy of the raw recording; `job.json` names it and may hold its Dropbox link. `bun run rerender <bundle> --recording <file> [--only edit|<reel slug>]`: `bun install --frozen-lockfile` (when there's a reel), preflight, then the clean cut once into the rebuild folder (the bundle's `rebuild/`; for a bundle in the shared folder `rebuilds` from share.local.json, else `~/waterhouse-rebuilds/<name>/`, so gigabytes don't sync) (sesh-edit `--from-decisions`, which also writes the edit), each upscale a reel used, once (x4plus = hours, GPU box only), then every reel. `--reuse-clean` keeps a rebuild made from the same decisions and recording. Old one-reel/one-edit bundles (#61) render as before. Each part (the edit, each reel) is pinned to the commit its render was made with; if one's code differs here, rerender refuses that part and prints the scratch-worktree steps for its commit (`git worktree add ../share-<sha> <sha>`, `bun install` and `cd longform && uv sync` there, then `--only` that part); run them, or `--only` the parts that match. Full renders on the GPU box; `--cut-only` stops each reel before Remotion | `<rebuild folder>/<name>.edited.mp4`, `<slug>.reel.mp4` each, `result.json` (it prints the folder) |
-| Is this share reproducible? ("can I render what Denzo sent?") | `bun run preflight` | `bun run preflight <bundle> [--recording <file>]`. Checks the pinned commit, the recording (fingerprint, size, length, fps, frame size), every file's sha256, tool versions (a warning). Ends `REPRODUCIBLE` or `NOT REPRODUCIBLE` with the list; exit 1. Read the list to the user in plain words | a report |
+| Instagram reel (9:16) from an interview ("the best 30 seconds of the <guest> interview") | Remotion `SessionReel` | Write `<name>.reel.json` **next to the episode's outputs** (never in the repo), then `bun run reel <that file>`. Needs the episode's clean cut + decisions; see [Reels](#reels-from-an-edited-interview). Then write the interview's recipe (`bun run recipe write`: hard rule 7). An interview that has a recipe already: its reels change by suggestion and render with `bun run recipe render <id>` | `<slug>.reel.mp4` next to the definition |
+| A change to an interview ("cut the bit at 12:40", "use the part about his first studio in the reel instead", "the caption says Waterhose") | `bun run recipe suggest` | Follow [Suggesting a change to an interview](#suggesting-a-change-to-an-interview): find the interview, turn what they said into a suggestion, save and back up, offer to send it to Dean | a new file in `sessions/<id>/suggestions/` |
+| Dean: "what has the team suggested for <guest>?", "pick up the <guest> interview" | `bun run recipe suggestions` / `accept` / `reject` / `render` | [Picking up an interview (Dean)](#picking-up-an-interview-dean) | the recipe changed; `out/sessions/<id>/<id>.edited.mp4` and `<slug>.reel.mp4` |
+| Write or refresh an interview's recipe after Dean's edit or reel render | `bun run recipe write` | `bun run recipe write <name>.decisions.json --id <yyyy-mm-dd-guest> [--trello <card link>] [--link <Dropbox link of the raw>]` (reels next to it, or in its `reel/` folder, come along). Guest's name not public yet: `--guest-private`, an id with the date only, and a raw file name without the name. It refuses anything private, and a refresh that would drop accepted suggestions (render from the recipe and write from that; `--replace-accepted` only if Dean says so). Then save, back up and offer to send it to Dean (rules 2, 3) | `sessions/<id>/` (+ `private/`, gitignored) |
+| Render an interview from its recipe ("render the Marlowe interview", "render it with Denzo's suggestion") | `bun run recipe render` | `bun run recipe render <id> [--recording <raw>] [--only edit|<reel>] [--with <suggestion>]`: checks the raw (fingerprint, size, length, fps, frame size), the code (`--exact` insists on the version that last rendered it), then the edit, upscales and reels. `--cut-only` stops each reel before Remotion. x4plus upscales and real full renders on the GPU box. Reference: `longform/README.md`, "An interview's recipe" | `out/sessions/<id>/` |
+| Which interview is this raw file? | `bun run recipe which` | `bun run recipe which <file>` (by fingerprint); `bun run recipe list` lists every interview | a line |
 | The reel's end bumper ("full interview on YouTube") | Remotion `ReelOutro-YouTube` | `bunx remotion render ReelOutro-YouTube out/reel-outro.mp4 --props '{"artist":"Name"}'`; `src/reel/outro/YouTubeOutro.tsx` exports `YouTubeOutro` and `YOUTUBE_OUTRO_FRAMES` for the reel pipeline. README "ReelOutro-YouTube" | `out/reel-outro.mp4` |
-| Edit a recorded Sessions interview (cut fillers, silences, pre-take chatter, A/V sync, mic mix, captions, intro) | sesh-edit | `cd longform && uv run sesh-edit <in> -o <out>.edited.mp4 --review` first, show the plan, then the same without `--review` (the render bundles the episode for sharing: hard rule 7; `--no-share` skips) | `<out>.edited.mp4`, `.srt`, `.decisions.json`, `.clean.mp4`, `<out>.share/` |
+| Edit a recorded Sessions interview (cut fillers, silences, pre-take chatter, A/V sync, mic mix, captions, intro) | sesh-edit | `cd longform && uv run sesh-edit <in> -o <out>.edited.mp4 --review` first, show the plan, then the same without `--review`. Then write the interview's recipe (`bun run recipe write <out>.decisions.json`: hard rule 7) | `<out>.edited.mp4`, `.srt`, `.decisions.json`, `.clean.mp4` |
 | Fix captions or a misheard word | sesh-edit | `cd longform && uv run sesh-edit <in> -o <out>.edited.mp4 --replace Waterhose=Waterhouse` (cached, ~40 s). Or edit the decisions file and use `--from-decisions` | overwrites the edit |
 | Manual cut, move the intro to the front, insert a clip, title card | sesh-edit | `--cut 20:03-20:29`, `--move-to-front`, `--insert-clip`, `--title-card` (times from the input file) | |
 | Make the 1080p version | sesh-edit | `uv run sesh-upscale <out>.clean.mp4 -o <out>.clean.1080p.mp4 --method lanczos` (laptop, minutes) or `--method x4plus` (GPU box, hours), then `uv run sesh-overlay <out>.decisions.json <out>.clean.1080p.mp4 -o <out>.edited.1080p.mp4` | `<out>.edited.1080p.mp4` |
@@ -173,6 +181,108 @@ graphics in sesh-edit.
 If a request doesn't fit, ask. Don't invent a third way to edit long-form
 video: the TypeScript episode cut (`scripts/session/*`, `SessionEpisode`) was
 retired in #31 for sesh-edit.
+
+## Suggesting a change to an interview
+
+The team (Denzo, Manuel and others) improve the Sessions edits by talking to
+you. They watch Dean's edit and say things like *"cut the bit at 12:40, it
+drags"*, *"use the part about his first studio in the reel instead"* or
+*"the caption says Waterhose"*. You turn that into a **suggestion**: an
+exact change to that interview's recipe, plus who suggested it and why.
+Dean accepts or rejects each one. They never see git, JSON, ids or
+commands; talk about "the edit", "the reel", "your suggestion" and "sent
+to Dean for review".
+
+1. **Find the interview.** `bun run recipe list` shows each one (id,
+   raw file, length, reels). Match the guest's name or the date they
+   mention. If they have the raw file, `bun run recipe which <file>`. Not
+   sure which? Ask by guest and date (*"The Marlowe Venn session from
+   24 November?"*), never by id.
+2. **Work out exactly what they mean.** Times they give are **edit
+   times** (the finished edit they watched, intro included): pass them
+   as they are (`12:40-12:52`); the command does the conversion,
+   against the edit as last rendered (what they watched), even if Dean
+   accepted cuts since. A plain cut needs nothing else. For
+   *"the bit where he says..."* or *"the part about..."*, you need the
+   interview's words, which come from the raw recording:
+   `bun run recipe words <id> --print` (the first time on a computer it
+   transcribes the raw: tell them it takes a few minutes; it asks for
+   the raw if it can't find it in Downloads or `~/Movies/waterhouse/in`,
+   then `--recording <file>`). Read the lines yourself to find the part
+   (start and end words). If those words come up more than once, the
+   command says where (edit times): pick the one they mean with `--near
+   <edit time>`. The words are private: never put them in a suggestion,
+   a commit, a PR or a message.
+   **No raw on their computer?** Ask once whether they can download it
+   (from the Trello card). If not: a cut by edit time still works (its
+   edges are fixed on Dean's computer), and anything else becomes a
+   `--note` in your own words with the rough time.
+3. **Make the suggestion**, one per thing they asked for. Spotted
+   something else (another misspelled word)? Ask before you suggest it:
+   their name goes on it. `--why` is
+   their reason in your own words (*"it drags"*; *"no reason given"* if
+   they gave none). Never quote the interview in `--why` or `--note`, not
+   even without quote marks: the command refuses quote marks, and five of
+   the interview's words in a row when its words are on the computer, but
+   without the raw it can't check the words, and the push makes it public.
+   - a cut: `bun run recipe suggest <id> --cut 12:40-12:52 --why "..."`
+   - a reel clip: `bun run recipe suggest <id> --reel <slug> --replace <clip> --phrase "<first words>" --until "<last words>" --why "..."`
+     (or `--edit 14:20-14:45` for a time range; `--add` instead of
+     `--replace <clip>` adds one, `--remove <clip>` takes one out; clips
+     are numbered from 1 in the order they play: `bun run recipe list`
+     shows each reel's clips in edit time. "Instead" with no clip named:
+     ask which part of the reel it replaces, in plain words)
+   - a caption: `bun run recipe suggest <id> --fix Waterhose=Waterhouse --why "..."`
+     (one word for one word; every occurrence, or `--at 12:40` for only
+     the one there. Two words wrong: two fixes)
+   - anything else (sound, colour, a title card): `--note "<what, in your own words>"`
+
+   Tell them in one line what it does, from the command's output: *"Saved
+   your suggestion: cut 12:40–12:52 of the edit (12 seconds shorter)."*
+   If the times moved noticeably (edges move out of words into pauses),
+   say so.
+4. **Save and back up, then offer to send it to Dean** (hard rules 1 to
+   4): their own branch, stage the new file in `sessions/<id>/suggestions/`
+   by name, commit, push, *"Want me to send this to Dean for review?"*,
+   then the WhatsApp reminder. More suggestions later go on the same
+   branch.
+5. **A preview** only if they ask (*"can I see it?"*), and only with the
+   raw: `bun run recipe render <id> --with <suggestion id>` (`--only
+   edit` or `--only <reel>` for one part). It renders on their computer
+   and changes nothing in the recipe. A reel cut from an x4plus upscale
+   can't be previewed on a laptop (hours): offer `--only edit`.
+
+Never edit the recipe files by hand, accept or reject suggestions, or
+upload anything for a teammate.
+
+### Picking up an interview (Dean)
+
+When Dean says *"what has the team suggested for <guest>?"* or *"pick up
+the <guest> interview"*:
+
+1. Get the latest work (hard rule 1), then `bun run recipe suggestions
+   <id>`: every suggestion from every branch and pull request, open ones
+   numbered. Relay them in plain words.
+2. He says which to take (*"yes to 1 and 3, not 2: keep the ending"*):
+   `bun run recipe accept <id> <suggestion>...` (`--recording <his raw>`
+   if it isn't found: a cut a teammate made without the raw gets its
+   edges moved into pauses here) and `bun run recipe reject <id>
+   <suggestion> --why "<his reason>"`. If one can't be
+   applied any more (the bit was cut already, someone else changed that
+   clip), it says so and changes nothing: tell him.
+3. `bun run recipe render <id>` (his copy of the raw: `--recording` if it
+   isn't found). It checks the raw is the right file and the intro, renders
+   the edit and the reels, and says where; a reel from an x4plus upscale
+   needs the GPU box and `--x4plus`. Save the recipe afterwards: a render
+   of the recipe as it is records which code made it. Then stop: uploading to YouTube or
+   Instagram is Dean's.
+4. Save and back up the changed recipe on his branch and open the pull
+   request (rules 2, 3); he merges it himself. The teammates' pull
+   requests only add suggestion files: they can be merged or closed
+   afterwards, his call (don't close them unasked).
+
+The format, the time bases and what's kept private: `longform/README.md`,
+"An interview's recipe".
 
 ## Templates: names people can say
 
@@ -318,6 +428,8 @@ So everyone's work looks like it comes from the same place:
 | Weekly music beds, any song you only test with (copyrighted) | the music library folder in `weekly/state.json` | `public/audio/private/` (gitignored) |
 | Footage some compositions play | the person who made it | `public/session/`, `public/reel/`, `public/fort-riddim/`, `work/` (gitignored) |
 | Renders | Remotion | `out/` (gitignored) |
+| An interview's recipe and the team's suggestions | `bun run recipe write`, `suggest`, `accept` | **in git**: `sessions/<id>/`; its private part (transcript, Dropbox link) in `sessions/<id>/private/` (gitignored) |
+| Renders from a recipe, with their full decisions | `bun run recipe render` | `out/sessions/<id>/` (gitignored) |
 
 Everything under `public/` that templates use but git doesn't have is listed
 in `scripts/private-media.ts`, with where it comes from. A composition whose
@@ -366,7 +478,8 @@ scripts/render-*.ts      one render script per video
 scripts/make-poster.ts, sync-covers.ts, cutout.swift   posters
 scripts/template-media.ts, private-media.ts            which public/ files templates use; the private list (#50)
 scripts/reel/make-reel.ts, sesh.ts, find-words.ts, stills.ts   reel from a sesh-edit episode: cut + render + master, word mapping, quote finder, crop stills
-scripts/share/           share / preflight / rerender / auto: one bundle per episode (edit + reels) so a teammate re-renders it exactly; auto-bundled after every render (#60, #62)
+scripts/recipe/          bun run recipe: interviews' recipes (sessions/), suggestions, verdicts, renders from the raw (#64)
+sessions/<id>/           an interview's recipe: recording.json, edit.json, reels/, suggestions/, reviewed.json; private/ is gitignored
 longform/                sesh-edit (Python, uv): the long-form editor; its README is the reference
 out/, work/              renders and intermediates (gitignored)
 ```

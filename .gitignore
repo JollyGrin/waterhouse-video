@@ -67,16 +67,17 @@ batch*.lock
 *.work/
 *.upscale-work/
 
-# Share bundles (#60) name the guest, quote the interview and may hold a Dropbox link:
-# they live in the shared Dropbox folder, never here. share.local.json is per computer.
-job.json
-*.shared-input.json
-share.local.json
-rebuild/
-media/inserts/
-media/intro/
-media/public/
-# an episode's local, not-yet-shared bundle next to its outputs (#62), and a bundle being built
-*.share/
-*.sharing-*/
+# An interview's recipe (#64) is committed: sessions/<id>/. What's private about it stays on
+# each computer, in sessions/<id>/private/: the transcript, the Dropbox link, where the raw
+# recording is, a guest's name that isn't public yet. If the repo ever goes private, the
+# transcript can be committed: longform/README.md, "An interview's recipe", says how.
+sessions/*/private/
+# Renders and full decisions from a recipe go to out/sessions/<id>/ (out/ is ignored above).
+# Which code rendered a reel (make-reel's sidecar):
 *.render.json
+
+# Left over from the Dropbox share bundles (#61, #63, removed in #64): they name the guest,
+# quote the interview and may hold a Dropbox link. Never commit one that's still lying around.
+job.json
+share.local.json
+*.share/

@@ -30,6 +30,12 @@ Agents get the same rules from [AGENTS.md](AGENTS.md) (`CLAUDE.md` imports it).
 Every template (Fuse, the door stinger, PullUp, ...) is listed by the name
 people use for it in [TEMPLATES.md](TEMPLATES.md).
 
+Each edited Sessions interview has a **recipe** in [`sessions/`](sessions/README.md):
+everything that makes its edit and reels from the raw recording, without the
+interview's words. The team suggests changes to it by talking to their agent;
+Dean accepts or rejects them and renders (`bun run recipe`; GETTING-STARTED.md
+section 7, and [longform/README.md, "An interview's recipe"](longform/README.md#an-interviews-recipe-sessions)).
+
 ## Two tools in this repo
 
 | | Tool | Where | Runs with |

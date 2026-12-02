@@ -161,14 +161,17 @@ Claude asks if something is missing (which artist, which date, which file).
 | **"Render the Fuse intro as a webm for OBS"** | Renders Fuse, the Waterhouse Sessions intro, with a see-through background so it plays over the live scene in OBS. The FuseLines alternatives and the 24 other idents (list in the README) work the same way. Heavy: best on the GPU box. | `out/ident/IdentFuse-16x9.webm` (+ `.mov` for editing, `-preview.mp4` to watch) |
 | **"Show me the stingers I can use in OBS"** | Lists the eight stingers (door, corner, lamp, paper, neon, vhs, fader, flap), renders a contact sheet of any of them into `out/` if you want to compare, and renders the one you pick with the OBS settings to use. | `out/Bumper-<idea>.webm` |
 | **"Edit this interview: cut silences and ums, add captions. The file is ~/Movies/waterhouse/in/guest.mov"** | sesh-edit transcribes it, shows you the plan (what it will cut, anything it is unsure about), then renders after you say go. | `~/Movies/waterhouse/out/guest.edited.mp4` (+ `.srt`, `.decisions.json`, `.clean.mp4`) |
-| **"The caption says 'Waterhose', fix it"** | Re-renders with that word replaced everywhere. Uses the cached transcript, so it's fast. | same file, overwritten (or a `v2` if you ask) |
-| **"Cut 20:03 to 20:29 out, that's us talking to the camera guy"** | Adds a manual cut (times from the original file) and re-renders. | same as above |
+| **"The caption says 'Waterhose', fix it"** (in an edit you just made yourself) | Re-renders with that word replaced everywhere. Uses the cached transcript, so it's fast. For an interview Dean already edited, this becomes a suggestion instead (below). | same file, overwritten (or a `v2` if you ask) |
+| **"Cut 20:03 to 20:29 out, that's us talking to the camera guy"** (in an edit you just made yourself) | Adds a manual cut (times from the original file) and re-renders. | same as above |
 | **"Make the 1080p version"** | Quick version on a laptop (minutes, a bit soft). The proper AI upscale runs on the GPU box and takes hours. Then the captions and intro are drawn again at 1080p so the text stays sharp. | `~/Movies/waterhouse/out/<name>.edited.1080p.mp4` |
 | **"Run these 8 Dropbox videos on the GPU box"** (paste the links, one per guest) | Claude writes a batch list on the GPU box (never in the repo: the links are private), downloads every video, and makes each edit's plan. You read the plans, say which are fine, and it renders those with the Fuse-Drums intro and captions, plus a small preview of each. One that fails doesn't stop the others; asking again carries on where it stopped. No 1080p unless you ask for it per video, and then you first get a 25-second before/after sample to approve. | `C:\Users\<you>\Videos\sesh-out\<name>.edited.mp4` and `<name>.preview.mp4` on the GPU box |
 | **"Make a new stinger: a cassette tape rewinding into the logo"** | Claude builds it in the house style, gives it a one-word name (say, *Rewind*), adds it to [TEMPLATES.md](TEMPLATES.md) and tells you the name. Share the name in WhatsApp so others can ask for "the Rewind stinger". | `out/Bumper-rewind.webm` once rendered |
 | **"Make a reel from the best 30 seconds of the Boogie interview"** (or name the bit: *"from 12:40, where he says '...'"*) | Claude reads the edit's captions, proposes a 20–30 second span (or finds the one you quoted), and renders an Instagram reel: the Fuse-Drums intro, the clip cropped to 9:16 cutting between the speakers, big captions and the YouTube end bumper ("full interview on YouTube"), at Instagram loudness. Needs the edited interview's clean cut and its plan file. | `<name>.reel.mp4` next to the interview's outputs |
-| **"Yes, share it with Dean"** (after a render, when Claude asks) or *"share this reel with Dean"* | Every render already packed a **share folder** for that interview: the edit and all its reels, everything needed to render them again except the raw recording (Dean has his own copy). Saying yes puts it in the shared Dropbox folder. Your work must be saved and backed up online first; Claude does that. Add the recording's Dropbox link if you have it, so it can be downloaded again. | the shared Dropbox folder (`<interview>/`) |
-| **"Render what Denzo shared"** (give the folder) | Claude checks everything first and renders exactly the same edit and reels (or *"just the reel"*), or tells you in plain words what's missing (usually: your copy of the raw recording, or it's a different file with the same name). | a rebuild folder on your computer (Claude says where; never inside the shared Dropbox folder) |
+| **"In the Marlowe interview, cut 12:40 to 12:52, it drags"** | A **suggestion** for Dean: Claude works out exactly which bit you mean (times as you see them in the edit), saves it with your name and your reason, backs it up and offers to send it to Dean. Nothing is rendered or uploaded. See [section 7](#7-suggesting-a-change-to-an-interview). | your suggestion, on GitHub |
+| **"Use the part about his first studio in the reel instead of the ending"** | Same: Claude finds that part in the interview's words (it needs the raw video on your computer for that, and the first time takes a few minutes) and suggests swapping that clip of the reel. | your suggestion, on GitHub |
+| **"The caption says Marlo, it should be Marlowe"** | A suggestion to fix that word in the captions (everywhere, or just at the time you say). | your suggestion, on GitHub |
+| **"Can I see it?"** (after a suggestion) | Renders a preview of the edit or the reel with your suggestion in, on your computer. Needs the raw video. Changes nothing for anyone else. | Claude says where |
+| **"What has the team suggested for the Marlowe interview?"** (Dean) | Lists everyone's suggestions in plain words: who, what, why. Dean says which to take; Claude applies those, checks his raw video and renders the edit and the reels. | the edit and reels on Dean's computer |
 
 Every template has a name you can say: *Fuse*, *door*, *PullUp*, ... The
 full list is [TEMPLATES.md](TEMPLATES.md).
@@ -279,8 +282,10 @@ fine to say *"start over"*.
 
 ## 6. Sharing your work
 
-**Rendered videos** are not shared through git. Upload them to Dropbox, Drive
-or straight to Instagram.
+**Rendered videos** are not shared through git. Interview edits don't need
+to be sent anywhere at all: Dean renders them himself from the interview's
+recipe (section 7). The only thing that goes to Dropbox is the raw video,
+uploaded by hand.
 
 **Changes to the repo** (an animation's text or timing, a new poster style,
 a new stinger, a doc) are shared through GitHub. The idea, in plain words:
@@ -332,43 +337,42 @@ the same branch, `git commit` and `git push`, and the PR updates by itself.
 start a new branch from there. On an existing branch, `git merge main` (or
 ask Claude to *"bring my branch up to date with main"*).
 
-### Sharing a reel or an edit with a teammate
+---
 
-Rendered videos go by Dropbox. But when someone should be able to **change
-and render your reel or edit again** (Dean fixing a caption on your reel,
-say), share it like this. Every interview gets a full edit and a short
-reel, and both travel together in one **share folder** per interview.
+## 7. Suggesting a change to an interview
 
-1. **It's packed for you.** Every time Claude renders a reel or an edit,
-   it also packs that interview's share folder on your computer: the
-   edit's plan, every reel's settings, any extra clips, and a note of
-   exactly which version of the code made it. The raw recording is **not**
-   in it: you both have that already. Nothing is sent anywhere yet.
-2. **Claude asks once:** *"Share it with Dean? (bundled already, nothing is
-   sent until you say yes)"*. Say yes and it goes into the shared Dropbox
-   folder (Claude asks where that is the first time and remembers it on
-   your computer). Say no and nothing happens; you can say *"share it"*
-   later.
-3. **Tell Dean on WhatsApp** which folder it is (Claude gives you the
-   name).
-4. Dean says *"render what Denzo shared"*. Claude checks the code, the
-   copy of the recording on Dean's computer and every file, then renders
-   the edit and every reel in the folder (or just the one Dean asks for),
-   each with the exact version of the code it was first made with.
-   If something is missing or different (most often: the recording is a
-   different file with the same name), it says exactly what, and renders
-   nothing.
-5. Changed something (a caption, a span)? Say *"share it back with
-   Denzo"*: the same folder is updated. Reels someone else added there
-   stay, and so does anything else in it (a copy of the recording, the
-   renders).
+Dean edits each Sessions interview. Everything that makes his edit and its
+reels (where it cuts, which bits the reel uses, the caption fixes) is kept
+on GitHub as that interview's **recipe**: no video, no words from the
+interview (the repo is public). You help improve it just by telling Claude
+what you'd change. You never touch files, git or commands.
 
-If your work isn't saved and backed up online yet, Claude does that first:
-a share points at an exact version of the code, so your teammate must be
-able to get it.
+1. **Watch Dean's edit** and say what you'd change, with the time you see
+   in the edit or a few words of what's said there. For example:
+   - *"In the Marlowe interview, cut 12:40 to 12:52, it drags."*
+   - *"For the reel, use the part about his first studio instead of the
+     ending."*
+   - *"The caption says Marlo, it should be Marlowe."*
+   - *"The intro feels too loud."* (anything else: it becomes a note for
+     Dean)
+2. **Claude works out exactly what you mean** and tells you in one line,
+   e.g. *"Saved your suggestion: cut 12:40–12:52 of the edit (12 seconds
+   shorter)."* It moves the edges a little so nothing is cut mid-word. To
+   find a bit by its words it needs the **raw video** on your computer
+   (download it from the Trello card; the first time takes a few minutes).
+   Without it, a cut by time still works, and anything else is saved as a
+   note for Dean.
+3. **It's saved and backed up** in your own copy, and Claude offers to send
+   it to Dean for review. Send him the link on WhatsApp.
+4. **Want to see it first?** Say *"can I see it?"*: Claude renders a
+   preview on your computer (needs the raw video). Nobody else sees it.
+5. **Dean decides.** He says *"what has the team suggested for the Marlowe
+   interview?"*, sees everyone's suggestions with who and why, accepts or
+   rejects each one, and renders the edit and the reels from his own copy
+   of the raw video. Uploading to YouTube and Instagram stays his job.
 
-The share folder names the guest and quotes the interview: it's private, it
-never goes in the repo.
+Everyone's suggestions sit side by side; two people suggesting things for
+the same interview never get in each other's way.
 
 ---
 
@@ -386,6 +390,13 @@ Claude Code already installed:
   SessionOpen reveal.
 - **Routing:** every prompt in the table in section 3 was given to Claude
   Code in this folder. Each time it picked the right tool and command.
+- **Suggesting a change (section 7)**, on 2026-12-02 with a made-up
+  recording: from a fresh copy, a Claude session given only plain requests
+  suggested a cut by edit time (without the raw video), a reel swap by
+  *"the bit where she says..."* (with the raw video, transcribed on the spot)
+  and caption fixes, and backed them up; from a second fresh copy, *"what has
+  the team suggested"* listed them, two were accepted and one rejected, and
+  the edit and the reel rendered with exactly those two.
 - **Not tried here:**
   - a real sesh-edit edit, `--review`, a caption fix, a cut or the intro
     hand-off (all need the 3.5 GB model download, which wasn't done on this

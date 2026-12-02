@@ -206,7 +206,8 @@ decisions file; for the intro, `--intro <file>` or `--no-intro` also works.
 uv run sesh-edit <recording>.mp4 --from-decisions <name>.decisions.json --no-intro -o <scratch>/<name>.edited.mp4
 ```
 
-**A reel or an edit a teammate made** comes as a share bundle: see the next section.
+**An interview with a recipe** (`sessions/<id>/` in the repo) re-renders from it and the raw
+recording instead: see the next section.
 
 **Steps** (from the repo root; keep everything for a real interview outside the repo, e.g.
 `C:\Users\<you>\Videos\sesh-out\reel\`):
@@ -237,141 +238,126 @@ the opposite of the master's gain, so it ends up at its designed level. Then the
 −14 ± 0.5 LUFS and ≤ −1 dBTP. Remotion's file is 42.7 ms late on sound (AAC priming); that is
 trimmed before mastering (checked by cross-correlation: within 2 ms after).
 
-## Sharing a reel or an edit
+## An interview's recipe (sessions/)
 
-Two people have the same raw recording; one makes or changes an episode's edit or reels
-and the other renders **exactly the same thing** from their own copy. Everything except
-the raw recording travels in a **share bundle**: one plain folder per episode, holding the
-full edit and every reel cut from it (`scripts/share/`, #60, #62). From the repo root:
+Everyone has the raw recording (uploaded to Dropbox by hand, posted on Trello); nothing
+else goes to Dropbox. What turns it into the edit and the reels is the interview's
+**recipe**, committed to the repo in `sessions/<id>/` (#64). Teammates change it by
+**suggesting** (by talking to Claude); Dean accepts or rejects each suggestion, then renders
+from the recipe on his own copy of the raw. `scripts/recipe/` does all of it; AGENTS.md,
+"Suggesting a change to an interview", says when Claude runs what.
 
 ```sh
-# automatic: every reel and edit render writes or refreshes <name>.share/ next to its outputs
-bun run share --publish <name>.share [--link <Dropbox link to the raw recording>]   # into the shared folder
-bun run share <name>.reel.json | <name>.decisions.json [--local] [--to <folder>]   # by hand
-bun run preflight <bundle> [--recording <file>]
-bun run rerender <bundle> --recording <file> [--only edit|<reel slug>] [--reuse-clean] [--cut-only]
+bun run recipe write <name>.decisions.json --id <yyyy-mm-dd-guest> [--trello <card url>] [--link <dropbox link>] [--guest-private]
+bun run recipe words <id> [--recording <raw>] [--print]      # this computer's words (transcribes the raw once)
+bun run recipe suggest <id> --why "<reason>" --cut 12:40-12:52 | --reel <slug> --replace 2 --phrase "<first words>" --until "<last words>" | --fix Marlo=Marlowe | --note "<text>"
+bun run recipe suggestions <id>                              # every suggestion, from every branch on GitHub
+bun run recipe accept <id> <suggestion>... | reject <id> <suggestion> --why "<reason>"
+bun run recipe render <id> [--recording <raw>] [--only edit|<reel>] [--with <suggestion>] [--exact] [--cut-only]
+bun run recipe check                                         # is everything in sessions/ fine to be public
 ```
 
-**Bundled by default.** After a render, `bun run reel` and sesh-edit (not `--review`)
-write or refresh the episode's **local bundle**, `<name>.share/` next to its outputs,
-and print one line: `Bundled for sharing (nothing sent yet): ...` or `Not bundled for
-sharing: <why>` (unsaved or unpushed code, a missing clip, ...). It never fails the
-render; `--no-share` on either skips it. Nothing leaves the computer until it's
-published. sesh-edit runs `bun scripts/share/auto.ts` for this (`share_hook.py`), so it
-needs bun and the repo next to `longform/`; sesh-batch renders get bundled the same way.
+**What's in `sessions/<id>/`** (the repo is public, so only numbers, settings and file names):
 
-**Publishing** copies a local bundle into the shared Dropbox folder, `<bundles>/<name>/`,
-where `<bundles>` is `--to` or `"bundles"` in `share.local.json` at the repo root. Without
-either it refuses and says what to set. That file is per computer and gitignored:
+- `recording.json`: the raw recording's name, size, fingerprint (sha256 of its size and its
+  first and last 16 MiB), length, frame rate and frame size, and the Trello card if known;
+- `edit.json`: `sesh-recipe export` of the edit's decisions (`sesh_edit/recipe.py`): the keep
+  segments, the A/V offset, the take start, inserts and title cards, the intro, the mix,
+  caption fixes, the caption style, a fingerprint of the transcript the captions were made
+  from, and the commit and intro that last rendered it. No caption words, no review list, no
+  pre-take text, no cut contexts, no paths;
+- `reels/<slug>.json`: a reel's definition (make-reel's, see above) with its spans and word
+  fixes in raw time, and the clean cut its crops are measured in (sesh-edit's own, or an
+  upscale: method and size);
+- `suggestions/<s>.json`: one per suggestion, never changed after it's made: who, when, the
+  change in plain words (`what`) and why, and the change itself, exactly (`change`, raw
+  times); `base` names the version of the edit its edit times refer to;
+- `reviewed.json`: Dean's verdict on each suggestion, accepted or rejected (with why);
+- `private/` (gitignored, per computer): `transcript.json` (sesh-edit's cached transcript),
+  `private.json` (where the raw is on this computer, the Dropbox link, a guest's name that
+  isn't public yet, where inserted clips are).
 
-```json
-{
-  "bundles": "C:\\Users\\<you>\\Dropbox\\Waterhouse\\shares",
-  "recordings": ["C:\\Users\\<you>\\Videos\\sesh-in"],
-  "rebuilds": "C:\\Users\\<you>\\Videos\\sesh-rebuilds"
-}
-```
+**Times.** Every time in a recipe is **raw**: seconds into the raw recording's picture. A
+change to one part of the edit never moves another part or a reel. An insert or title card
+is anchored to the start of the keep segment it plays before (`before_raw`), so it stays put
+when a part was moved to the front or a cut took that start away. **Clean** time is the
+clean cut's (the keep segments in order, inserts between: what make-reel's spans use), and
+**edit** time is the finished edit's, clean + `edit_offset_s` (the intro runs alone first;
+3.92 s for Fuse-Drums at 25 fps). Teammates give edit times or words; `recipe suggest`
+turns both into raw time through the edit's timeline (`scripts/recipe/recipe.ts`), never by
+adding an offset, and keeps every edge out of the words (inside a word it moves to the
+nearer end, in a pause at least 0.12 s from the words). The timeline is the one people
+watched: after an accepted cut, `edit.json` keeps the last render's timeline in
+`as_rendered` until the recipe is rendered again, and edit times are read against that.
+Words that come up more than once need `--near`; a caption fix is one word for one word.
 
-Given a `.reel.json` or `.decisions.json` instead of the bundle, it bundles first
-(`--link` and `--recording` work there too). It replaces safely: built in a temp folder
-outside the shared one, swapped in with `job.json` last (a folder left with no `job.json`
-but a `.share-swap` marker was interrupted; the next share redoes it), only the old
-share's own files removed, then read back and checked. It keeps reels that are only in the
-shared copy, so two people adding reels to one episode don't drop each other's, and it
-refuses instead when the shared copy looks incomplete (an unreadable or newer `job.json`,
-a listed reel not there yet: Dropbox may still be syncing). A `.<name>.publishing` lock
-next to the bundle stops two people writing it at once (stale after 10 minutes).
+**The words** come from the raw on each computer: `sesh-recipe decisions` builds the full
+decisions file (into `out/sessions/<id>/`, with the caption words) from the recipe and the
+transcript, transcribing the raw first when this computer has none (`private/transcript.json`
+then keeps it). It places the words exactly as `build_plan` did (`plan.caption_words`), so
+the same transcript gives the same captions; another computer's transcript may differ in a
+word or a timing, and the render says so. Finding words doesn't need an inserted clip or a
+custom intro on the computer (`--words-only`); a render does. A plain cut never starts a
+transcription: without the words its edges are moved into pauses when Dean accepts it.
 
-**share** (by hand, `--local` for the local bundle, else straight to the shared folder)
-refuses while the repo has unsaved changes or a commit that isn't pushed: the bundle pins
-the exact commit, so the other side must be able to get it. It takes the episode's edit,
-the reel given, every reel next to the decisions (or in its `reel/` folder) made from it,
-and keeps the reels already in the bundle. A bundle of a different recording isn't
-overwritten without `--replace`. Bundle folders inside the repo are refused unless
-gitignored (`*.share/` is).
+**Writing the recipe** (Dean, after an edit or reel render): `recipe write` takes the edit's
+decisions, finds the raw (the decisions' own path, `--recording`, or by name in the usual
+folders), the transcript next to the edit and every reel definition next to it (or in its
+`reel/` folder) made from it, checks that nothing private would be committed (the guard
+below, with the transcript's words), then writes `sessions/<id>/` and `private/`. It
+refreshes an existing recipe of the same recording, keeping its suggestions, verdicts and
+reels, but refuses one that would drop changes from accepted suggestions (a re-edit made
+without them: render from the recipe and write from that, or `--replace-accepted`) and one
+from a preview render (decisions rebuilt from a recipe that aren't the recipe).
+`--guest-private` keeps the guest's name (the reels' `artist`) in `private/` only, from then
+on; the id and the raw file's name should then not hold the name either.
 
-What's in a bundle (it names the guest, quotes the interview and may hold a link:
-**private, never in git**; `.gitignore` and `scripts/no-tracked-private.test.ts` catch
-`job.json`, `*.share/`, `rebuild/` and `media/`):
+**Suggestions and verdicts.** A teammate's branch only ever adds a suggestion file, so no two
+teammates' changes collide. `recipe suggestions` reads them from this checkout and every
+branch on GitHub (`git fetch`, then each `origin/*` branch), with the open pull request if
+`gh` knows it. `recipe accept` applies each change in order to `edit.json` / `reels/`
+(refusing, and changing nothing, when one no longer fits: the bit was cut already, someone
+else swapped that clip), copies the suggestion file in and records the verdict; `reject`
+records the verdict only. A cut by edit time made without the raw (no words to find the
+pauses) gets its edges moved into pauses when accepted on a computer that has the words. A
+change resets that part's `rendered` stamp.
 
-- `job.json` (version 2): the repo commit at share time, the tool versions (ffmpeg, bun, uv), the raw
-  recording pinned by name, size, duration, fps, frame size and a fast fingerprint
-  (sha256 of the size and the first and last 16 MiB), its Dropbox link if given, every
-  file below with its sha256, `edit` and `reels` (by slug, each with its clean cut). **Each
-  part keeps the commit its own render was made with**: sesh-edit records it in the
-  decisions (`render.code`), `bun run reel` next to the reel (`<slug>.reel.render.json`).
-  A part rendered from unsaved code, or before this existed, gets the share's commit and a
-  preflight warning. A re-share or publish never re-pins a reel that was already there. The
-  sharer's own renders, when they're next to the definitions (`<name>.edited.mp4`,
-  `<slug>.reel.mp4`): sha256 (and a reel's loudness), for comparison;
-- `<name>.decisions.json`: the full edit, with inserted clips and the intro (with its
-  `.json` / `.flac` sidecars) copied into `media/` and pointed at there. The intro must be
-  the one the edit was rendered with: sesh-edit records its fingerprint
-  (`render.intro_digest`). If today's intro differs (or isn't on this computer), the edit
-  is left out with a note, `edit.skipped` says why, and the reels still go. Render the
-  edit again to share it;
-- `reels/<slug>.reel.json` for each reel, `episode.clean` pointing at
-  `../rebuild/<name>.clean.mp4`, or `../rebuild/<name>.clean.<method><height>p.mp4` when
-  it was cut from an upscale. Each reel's clean cut is pinned by frame size and how it was
-  made: sesh-edit's own (`none`) or an upscale (`lanczos` / `x4plus`, from the file name,
-  e.g. `<name>.clean.x4plus1080p.mp4`, or its `.upscale-work` folder). The crops are in
-  its pixels, so the rerender rebuilds the same one. share refuses an upscale it can't
-  name: rename it;
-- any private media (`scripts/private-media.ts`) the reel's code uses and this computer
-  has, under `media/public/` (the reel's own cut, `public/reel/`, is made again instead);
-- `README.txt`: the steps, for whoever receives it.
+**Rendering** (`recipe render`):
 
-**Changing a received share and sending it back:** edit the bundle's own
-`reels/<slug>.reel.json` and run `bun run share <bundle>/reels/<slug>.reel.json --to
-<its parent folder>` (a received bundle has no local bundle of its own to publish). Its clips and intro are found inside the
-bundle, the recording through its `job.json` (or `--recording`). Anything else in the
-folder (your copy of the recording, `rebuild/`) stays. If the edit changed since a kept
-reel was shared, share says so: check that reel's spans still fit.
+1. finds the raw (`--recording`, where it was last time, or by name in `~/Movies/waterhouse/in`,
+   `Videos/sesh-in`, `Downloads`, `Desktop`) and checks it: fingerprint, size, length, frame
+   rate and frame size;
+2. checks the code against the commit that last rendered each part (sesh-edit's code for the
+   edit, the rest for a reel; docs, tests, `sessions/` and the suggestion commands never
+   count), and this computer's intro against the one the edit was last rendered with (it's
+   built per computer). A difference is a warning; `--exact` refuses and names the commit to
+   render from (`git worktree add ../recipe-<sha> <sha>`, `bun install` and `cd longform &&
+   uv sync` there). A reel cut from an x4plus upscale needs `--x4plus` (hours: GPU box);
+3. builds the decisions (`sesh-recipe decisions`), then `sesh-edit <raw> --from-decisions`
+   renders the edit and its clean cut into `out/sessions/<id>/`;
+4. redoes each upscale a reel's clean cut was (`sesh-upscale`), checks its size against the
+   recipe's, and renders every reel (make-reel; `--cut-only` stops before Remotion).
 
-**preflight** prints one line per check and ends with `REPRODUCIBLE` or `NOT REPRODUCIBLE`
-and the list of what's missing or different (exit 1):
+`--with <suggestion>` previews suggestions that aren't accepted yet; nothing in `sessions/`
+changes. A recipe rendered as it is, from saved code, records which code rendered it when it
+didn't say yet. Same raw, same recipe, same code and the same transcript give the same clean
+cut and edit (frame count, length and captions; tested on a synthetic recording).
 
-- each part's commit is on this computer and the code that part depends on matches it:
-  the edit (and every clean cut) against `longform/`, each reel against everything else
-  (docs, tests, `.github/`, `.gitignore`, `share.ts`, `preflight.ts` and `auto.ts` never count). A part without a
-  recorded commit is a warning. If one differs, rerender refuses it and names the commit:
-  `git worktree add ../share-<sha> <sha>`, `bun install` and `cd longform && uv sync`
-  there, then rerender `--only` that part from it;
-- the recording: found (`--recording`, else by name in the bundle, `"recordings"` in
-  `share.local.json`, `~/Movies/waterhouse/in`, `Videos/sesh-in`, `Downloads`) and the
-  same file. A different file with the same name fails as `WRONG RECORDING`;
-- every bundle file's sha256 (the edit, each reel, each clip), and that a private file
-  isn't already different in your `public/`;
-- each clean cut the reels need, once, with the upscale the rerender will redo; an
-  `x4plus` one warns (not bit-identical across graphics cards, and hours: GPU box);
-- node packages (any reel): the installed Remotion and fonts match `package.json`, else
-  `bun install --frozen-lockfile`;
-- tool versions: a warning only.
+**Nothing private in git.** `scripts/no-tracked-private.test.ts` checks every tracked file
+under `sessions/`: only the files above, only their known fields, no link but a Trello card,
+no path, no quote (three or more words in quote marks), no long text. `recipe write`,
+`suggest` and `check` run the same check with the interview's transcript on that computer,
+and also refuse five words in a row from it. That last check needs the words: on a
+computer without them (a teammate without the raw) and in the test, a quote without quote
+marks can't be told from a teammate's own words, so it's best effort; the agent rules say
+never to quote.
 
-**rerender** (with a reel: `bun install --frozen-lockfile` first) runs preflight (for the
-parts it's about to render) and stops unless it passes, then works in the rebuild folder:
-the bundle's own `rebuild/`, except for a bundle in the shared folder, where gigabytes of
-clean cuts and upscales must not sync to everyone: `"rebuilds"` in `share.local.json`,
-else `~/waterhouse-rebuilds`, then `<name>/`. It says where.
-
-1. rebuilds the clean cut once into the rebuild folder with `sesh-edit <recording>
-   --from-decisions`, which also writes the full edit with its intro and captions
-   (`rebuild/<name>.edited.mp4`);
-2. redoes each upscale a reel was cut from, once (`sesh-upscale --method <m> --height
-   <h>`), and stops if a clean cut's size isn't the pinned one;
-3. renders every reel into `rebuild/<slug>.reel.mp4`.
-
-`--only edit` or `--only <slug>` (repeat it, or comma-separate) limits it.
-`--reuse-clean` skips steps 1 and 2 only when `rebuild.json` there says they were made
-from the same decisions, recording and intro (an upscale only if it's listed there too);
-`--cut-only` stops each reel before Remotion renders it. "Exact" means the same inputs and
-the same code: different ffmpeg builds can still give different bytes, so each result's
-sha256 (and a reel's loudness) goes to `rebuild/result.json` and is compared with the
-sharer's, for information only. Like any full render, run it on the GPU box.
-
-**Old bundles** (#61: one reel, or one edit, `job.json` version 1) still preflight and
-rerender as they did: a reel without the intro and its definition at the top, an edit on
-its own.
+**If the repo goes private,** the transcript can be committed too, and then no teammate
+needs the raw to find words: in `.gitignore` un-ignore `sessions/*/private/transcript.json`,
+drop its line in `scripts/no-tracked-private.test.ts` and allow it in `TRACKED_SESSION_FILE`
+(`scripts/recipe/recipe.ts`). The Dropbox link can move into `recording.json` (allow a
+`link` field and Dropbox links there). `private.json` stays per computer either way: it
+holds paths on that computer.
 
 ## Machines & getting videos in (Dropbox → GPU box)
 
